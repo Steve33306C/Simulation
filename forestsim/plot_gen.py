@@ -1,0 +1,101 @@
+"""Plantation block: tree positions, trunk meshes and ground-truth DBH."""
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.spatial import ConvexHull
+from scipy.stats import truncnorm
+
+
+@dataclass
+class Tree:
+    """One trunk. All ``true_*`` values are ground truth for metrics only."""
+    tree_id: int
+    x: float
+    y: float
+    vertices: np.ndarray
+    triangles: np.ndarray
+    true_section: np.ndarray      # cross-section outline at breast height, (n, 2)
+    true_dbh: float               # tape girth / pi (D4)
+    true_area_dbh: float          # sqrt(4 * area / pi), for reference
+    nominal_dbh: float            # 2 * R0
+    true_caliper: tuple           # (min, max) width
+
+
+def tape_girth(points):
+    """Length of a tight tape around a 2D outline (perimeter of its convex hull)."""
+    return ConvexHull(points).area    # for 2D input scipy calls the perimeter "area"
+
+
+def outline_area(points):
+    """Area inside a closed 2D outline (shoelace formula)."""
+    x, y = points.T
+    return 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
+def caliper_range(points, directions=180):
+    """Smallest and largest width over all directions."""
+    a = np.linspace(0, np.pi, directions, endpoint=False)
+    proj = points @ np.stack([np.cos(a), np.sin(a)])
+    width = np.ptp(proj, axis=0)
+    return float(width.min()), float(width.max())
+
+
+def bark_field(rng, n_z, n_theta, radius, height, corr):
+    """Random bark relief (n_z, n_theta): zero mean, ``height`` from lowest to highest point."""
+    white = rng.normal(size=(n_z, n_theta))
+    k = np.fft.fftfreq(n_theta, 1 / n_theta)
+    smooth = np.exp(-0.5 * (k * corr / (2 * radius)) ** 2)
+    h = np.fft.ifft(np.fft.fft(white, axis=1) * smooth, axis=1).real
+    h -= h.mean()
+    return h * height / np.ptp(h)
+
+
+def make_tree(cfg, rng, tree_id, x, y, nominal_dbh):
+    """Build one trunk mesh from the surface model in plan 4.1 and measure its true DBH."""
+    bh, n = cfg["trunk.breast_height_m"], cfg["trunk.segments"]
+    r0 = nominal_dbh / 2
+    z = np.arange(round(cfg["trunk.height_m"] / cfg["trunk.layer_step_m"]) + 1) * cfg["trunk.layer_step_m"]
+    layer = int(np.argmin(abs(z - bh)))
+    if abs(z[layer] - bh) > 1e-9:
+        raise ValueError("trunk.layer_step_m must place a mesh layer at breast height")
+    th = np.arange(n) * 2 * np.pi / n
+
+    shape = 1 + rng.uniform(0, cfg["trunk.out_of_round_max"]) * np.cos(2 * (th - rng.uniform(0, 2 * np.pi)))
+    for k in cfg["trunk.harmonic_orders"]:
+        shape = shape + rng.uniform(0, cfg["trunk.harmonic_max"]) * np.cos(k * (th - rng.uniform(0, 2 * np.pi)))
+    taper = rng.uniform(cfg["trunk.taper_min_per_m"], cfg["trunk.taper_max_per_m"])
+    lean = np.tan(np.radians(rng.uniform(0, cfg["trunk.lean_max_deg"])))
+    lean_dir = rng.uniform(0, 2 * np.pi)
+    bark_h = rng.uniform(cfg["trunk.bark_min_m"], cfg["trunk.bark_max_m"])
+    bark = bark_field(rng, len(z), n, r0, bark_h, cfg["trunk.bark_corr_m"])
+
+    up = (z - bh)[:, None]
+    r = r0 * shape[None, :] * (1 - taper * up) + bark
+    vx = x + lean * np.cos(lean_dir) * up + r * np.cos(th)
+    vy = y + lean * np.sin(lean_dir) * up + r * np.sin(th)
+    verts = np.stack([vx, vy, np.broadcast_to(z[:, None], r.shape)], axis=-1)
+
+    i, j = np.meshgrid(np.arange(len(z) - 1), np.arange(n), indexing="ij")
+    a, b = i * n + j, i * n + (j + 1) % n
+    tris = np.concatenate([np.stack([a, b, b + n], -1).reshape(-1, 3), np.stack([a, b + n, a + n], -1).reshape(-1, 3)])
+
+    section = verts[layer, :, :2].copy()
+    return Tree(tree_id, x, y, verts.reshape(-1, 3), tris, section, tape_girth(section) / np.pi,
+                float(np.sqrt(4 * outline_area(section) / np.pi)), nominal_dbh, caliper_range(section))
+
+
+def make_plot(cfg, index):
+    """Generate plantation block number ``index``. Rows run along x and are stacked along y."""
+    rng = cfg.rng("plot", index)
+    mean, sd = cfg["plot.dbh_mean_m"], cfg["plot.dbh_sd_m"]
+    lo, hi = (cfg["plot.dbh_min_m"] - mean) / sd, (cfg["plot.dbh_max_m"] - mean) / sd
+    trees = []
+    for row in range(cfg["plot.rows"]):
+        for col in range(cfg["plot.trees_per_row"]):
+            dx, dy = rng.normal(0, cfg["plot.position_jitter_m"], 2)
+            dbh = truncnorm.rvs(lo, hi, loc=mean, scale=sd, random_state=rng)
+            missing = rng.random() < cfg["plot.missing_prob"]
+            if not missing:
+                s = cfg["plot.spacing_m"]
+                trees.append(make_tree(cfg, rng, len(trees), col * s + dx, row * s + dy, float(dbh)))
+    return trees
