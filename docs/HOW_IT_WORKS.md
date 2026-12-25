@@ -17,6 +17,8 @@ Plain-language explanation for the team. It grows as each stage is built.
    3D points, as ST's software does on the phone side.
 
 `python -m experiments.check_stage1` runs all of these and draws `results/checks/stage1.png`.
+`python -m experiments.view_stage1` shows the same data in 3D (options in the README). Both are debug tools that
+use ground truth; the measuring pipeline never uses them.
 
 ## Design decisions
 

@@ -31,6 +31,31 @@ py -3.11 -m venv .venv
 ```
 Ray-cast results are kept in `cache/` (about 100 MB per plot). It is safe to delete.
 
+## 3D viewer for stage 1
+A debug tool that opens a window on the laptop. It uses ground truth, so it is not part of the measuring pipeline.
+```
+.venv\Scripts\python -m experiments.view_stage1                              # whole plot, frames 1000 to 1299
+.venv\Scripts\python -m experiments.view_stage1 --pose est --color tree       # estimated pose, one colour per tree
+.venv\Scripts\python -m experiments.view_stage1 --tree 7                      # slice of tree 7 at 1.3 m, from above
+.venv\Scripts\python -m experiments.view_stage1 --tree 7 --pose est           # the same slice, smeared by pose drift
+.venv\Scripts\python -m experiments.view_stage1 --tree 7 --no-sensor-errors   # the same slice from a perfect sensor
+```
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--plot N` | Plot number. A new plot takes about 20 s the first time | 0 |
+| `--frames A:B` | Show frames A to B-1 | 1000:1300, or the whole walk with `--tree` |
+| `--pose true` or `est` | Place points with the true or the phone's estimated pose | true |
+| `--color range` or `tree` | Colour points by distance or by tree | range |
+| `--fov-frame N` | Frame at which to draw the field of view | middle of `--frames` |
+| `--tree N` | Show only this tree's 1.3 m slice, from above, with its true outline | off |
+| `--no-sensor-errors` | Turn all sensor error layers off. Pose errors are set by `--pose` | off |
+
+- **Colours:** trunks go from light to dark green with true DBH. The true path is blue, the estimated path orange,
+  the field of view black. The terminal prints the scale values.
+- **Points:** the whole-plot view shows every valid point. The slice shows only points the pipeline keeps.
+- **Mouse:** drag to rotate, Ctrl+drag to pan, wheel to zoom. `+` and `-` change point size, `Q` closes the window.
+
 ## Where to look
 - `SIMULATION_PLAN.md`: the specification, experiments and pass marks.
 - `docs/HOW_IT_WORKS.md`: how it works, and design decisions (these take priority over the plan where they differ).
