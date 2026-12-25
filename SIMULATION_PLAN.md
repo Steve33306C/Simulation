@@ -331,6 +331,7 @@ Style: clear axis labels with units, the pass mark drawn as a line, sample size 
 - Plot-level biomass and the height pipeline (H5): v2.
 - Camera-based object recognition to remove unwanted data (e.g. people walking through the scan), and species identification: later version. Design the pipeline so a "point filter" stage can be inserted after preprocessing.
 - Undergrowth, sloped terrain, rain/wet bark, and sunlight-dependent range loss: v2 unless time allows.
+- Background of distant trunks and a canopy layer (R7), so that trunk edges are not seen against empty space. Until then this is a known limitation: mixed edge zones are cleaner than in a real forest.
 - Real sensor data validation: after the evaluation board arrives. Measured noise/bias then replaces the datasheet values, and the experiments are rerun.
 
 ---

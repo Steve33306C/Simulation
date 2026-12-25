@@ -1,7 +1,7 @@
 """Phone AR tracking error model (plan 4.4, decisions D2 and D3).
 
-Drift is random and is integrated, like the error of a real IMU-based tracker: turning the phone back
-to an earlier direction does not undo it.
+Position drift, gyro noise and gyro bias are random and add up over the walk, so turning the phone back
+does not undo them. Only the gyro scale-factor error cancels when the phone turns back.
 """
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
@@ -19,11 +19,17 @@ def gauss_markov(rng, step, corr, std, dims=1):
     return out
 
 
-def heading_error(cfg, rng, dt, turned_deg, dist):
-    """Accumulated heading error (deg) from random turning error, gyro noise and wandering gyro bias."""
+def heading_error(cfg, rng, dt, yaw_change_deg, turned_deg, dist):
+    """Accumulated heading error (deg) at each frame.
+
+    ``yaw_change_deg`` is the signed heading change since the last frame; ``turned_deg`` is the total
+    rotation in any direction, used only by the optional pessimistic turning term.
+    """
     P = "pose."
-    steps = rng.normal(size=len(dt)) * cfg[P + "yaw_drift_per_deg"] * np.sqrt(turned_deg)
-    steps += rng.normal(size=len(dt)) * cfg[P + "gyro_arw_deg_sqrt_s"] * np.sqrt(dt)
+    steps = rng.uniform(-1, 1) * cfg[P + "gyro_scale_max"] * yaw_change_deg
+    if cfg["layers.heading_turn_random"]:
+        steps = steps + rng.normal(size=len(dt)) * cfg[P + "yaw_drift_per_deg"] * np.sqrt(turned_deg)
+    steps = steps + rng.normal(size=len(dt)) * cfg[P + "gyro_arw_deg_sqrt_s"] * np.sqrt(dt)
     steps += gauss_markov(rng, dt, cfg[P + "gyro_bias_corr_s"], cfg[P + "gyro_bias_std_deg_s"])[:, 0] * dt
     steps += rng.choice([-1, 1]) * cfg[P + "yaw_drift_deg_per_m"] * dist
     return np.cumsum(steps)
@@ -40,6 +46,8 @@ def estimate_pose(cfg, rng, t, rot, pos):
     true = Rotation.from_matrix(rot)
     rel = true[:-1].inv() * true[1:]
     turned = np.concatenate([[0], np.degrees(rel.magnitude())])
+    look = np.unwrap(np.arctan2(rot[:, 1, 2], rot[:, 0, 2]))
+    yaw_change = np.degrees(np.diff(look, prepend=look[0]))
     dt = np.diff(t, prepend=t[0])
 
     if cfg["layers.sync"]:
@@ -51,7 +59,7 @@ def estimate_pose(cfg, rng, t, rot, pos):
     dist = np.linalg.norm(move[:, :2], axis=1)
     yaw = np.zeros(len(t))
     if cfg["layers.heading_drift"]:
-        yaw = np.radians(heading_error(cfg, rng, dt, turned, dist))
+        yaw = np.radians(heading_error(cfg, rng, dt, yaw_change, turned, dist))
     spin = Rotation.from_euler("z", yaw[:, None])
     est_move = spin.apply(move)                 # a wrong heading also bends the reported path
     if cfg["layers.position_drift"]:

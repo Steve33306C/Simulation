@@ -38,7 +38,8 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | lean_max_deg | 2.0 | deg | assumed | Lean drawn uniformly from 0 to this |
 | bark_min_m | 0.002 | m | assumed | Bark height field, lowest to highest point |
 | bark_max_m | 0.004 | m | assumed | Bark height field, lowest to highest point |
-| bark_corr_m | 0.03 | m | assumed | Typical width of a bark ridge around the trunk |
+| bark_corr_m | 0.03 | m | assumed | Correlation length of bark relief around the trunk |
+| bark_corr_vertical_m | 0.3 | m | assumed | Correlation length of bark relief along the trunk |
 
 ## trajectory
 
@@ -65,23 +66,25 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | zones_v | 42 | zones | datasheet:Table 21 | Vertical zones |
 | fov_h_deg | 55.0 | deg | datasheet:Table 3 | Horizontal field of view |
 | fov_v_deg | 42.0 | deg | datasheet:Table 3 | Vertical field of view |
-| frame_rate_hz | 35.0 | Hz | repo:USB-LiDAR-VL53L9 firmware | As stated in plan 4.3; repo not checked by us |
+| frame_rate_hz | 35.0 | Hz | repo:USB-LiDAR-VL53L9/firmware/app/lidar.h | Checked: ultra-low-power mode, 54 x 42, 6 ms exposure, about 35 fps |
 | subrays | 4 | - | assumed | n x n sub-rays per zone |
 | range_rule | first_peak | - | assumed | first_peak / mean / strongest_peak |
 | cluster_gap_m | 0.05 | m | assumed | Depth gap that separates two surfaces inside a zone |
-| first_peak_min_weight | 0.25 | - | assumed | Share of a zone needed to count as a peak |
-| mixed_span_m | 0.05 | m | assumed | Zone is flagged mixed if its depths span more than this |
+| first_peak_min_weight | 0.25 | - | assumed | Share of a zone needed to count as a peak or second return |
 | range_min_m | 0.05 | m | datasheet:Table 22 | Precision mode |
-| range_max_m | 8.0 | m | datasheet:Table 23 | Precision mode, 17% grey, outdoor cloudy |
+| range_max_m | 8.0 | m | datasheet:Table 23 | Precision mode, 17% grey, outdoor cloudy. Specified at 10 ms exposure (Table 21), so optimistic at 6 ms; not critical below the 3.5 m fitting range |
 | noise_short_m | 0.0012 | m | datasheet:Table 31 | Std below noise_split_m, 17% grey, cloudy, 10 ms |
 | noise_long_frac | 0.002 | - | datasheet:Table 31 | Std as share of range at and beyond noise_split_m |
 | noise_split_m | 2.0 | m | datasheet:Table 31 | Short/long boundary |
-| exposure_ms | 6.0 | ms | repo:USB-LiDAR-VL53L9 firmware | As stated in plan 4.3; repo not checked by us |
+| exposure_ms | 6.0 | ms | repo:USB-LiDAR-VL53L9/firmware/app/lidar.h | Checked: ultra-low-power mode, 54 x 42, 6 ms exposure, about 35 fps |
 | exposure_ref_ms | 10.0 | ms | datasheet:Table 31 | Exposure at which the noise was specified |
 | exposure_exponent | 0.5 | - | assumed | D5: noise scales with (ref/exposure)^this |
 | zone_offset_std_m | 0.0045 | m | datasheet:Table 35 | Fixed pattern at 1 m, drawn once per device |
-| offset_max_m | 0.007 | m | datasheet:Table 27 | Uncalibrated offset, uniform within +/- this |
-| scale_max | 0.005 | - | datasheet:Table 27 | Uncalibrated scale error, uniform within +/- this |
+| offset_max_m | 0.007 | m | datasheet:Table 27 | Error limit below bias_split_m; offset drawn within +/- this, then limited (R4) |
+| scale_max | 0.005 | - | datasheet:Table 27 | Error limit as share of range from bias_split_m up; scale drawn within +/- this, then limited (R4) |
+| bias_split_m | 1.0 | m | datasheet:Table 27 | Short/long boundary of the accuracy limit |
+| bias_range_min_m | 0.5 | m | assumed | Offset and scale together obey Table 27 from here |
+| bias_range_max_m | 3.5 | m | assumed | Offset and scale together obey Table 27 up to here |
 | thermal_m_per_c | 0.0001 | m/degC | datasheet:section 8.4.2 | Maximum offset drift |
 | thermal_delta_c | 5.0 | degC | assumed | Temperature above calibration temperature |
 | dropout_base | 0.01 | - | datasheet:section 8.2 | Range limit is defined at 99% detection |
@@ -100,7 +103,8 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | dropouts | True | - | assumed | Missing returns |
 | outliers | True | - | assumed | Random returns |
 | position_drift | True | - | assumed | Random position drift |
-| heading_drift | True | - | assumed | Random heading drift |
+| heading_drift | True | - | assumed | Heading drift: gyro scale factor, noise and bias |
+| heading_turn_random | False | - | assumed | Pessimistic extra: random error for every degree turned; needs heading_drift |
 | jitter | True | - | assumed | Frame-to-frame pose noise |
 | sync | True | - | assumed | Lidar-to-pose time offset |
 | extrinsic | True | - | assumed | Lidar-to-phone mounting error |
@@ -111,7 +115,8 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | --- | --- | --- | --- | --- |
 | drift_frac | 0.01 | - | assumed | D2: std of velocity error as share of walking speed, each horizontal axis |
 | drift_corr_m | 10.0 | m | assumed | D2: distance over which the drift direction changes |
-| yaw_drift_per_deg | 0.01 | deg | assumed | D3: std of the random heading error added by each 1 deg turned |
+| gyro_scale_max | 0.005 | - | assumed | D3: gyro scale-factor error, one value per run, uniform within +/- this |
+| yaw_drift_per_deg | 0.01 | deg | assumed | D3: pessimistic mode only (layers.heading_turn_random): std of random heading error per 1 deg turned |
 | gyro_arw_deg_sqrt_s | 0.0028 | deg/sqrt(s) | literature:ST LSM6DSV16X rate noise density (typical) | D3: angle random walk; stands in for the phone gyro |
 | gyro_bias_std_deg_s | 0.005 | deg/s | assumed | D3: leftover wandering gyro bias; ST publishes no value |
 | gyro_bias_corr_s | 100.0 | s | assumed | D3: time over which the bias wanders |
@@ -121,6 +126,22 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | sync_s | 0.002 | s | assumed | Pose is read this long after the lidar frame |
 | extrinsic_pos_m | 0.002 | m | assumed | Size of fixed mounting offset, random direction |
 | extrinsic_rot_deg | 0.3 | deg | assumed | Size of fixed mounting tilt, random axis |
+
+## pipeline
+
+| Name | Value | Unit | Source | Note |
+| --- | --- | --- | --- | --- |
+| max_fit_range_m | 3.5 | m | assumed | Ignore points beyond this range (plan section 5) |
+| min_signal | 0.25 | - | assumed | Drop zones with a weaker signal; a full zone reaches this at about 75 deg incidence |
+| reject_if_second_return | True | - | assumed | Drop zones where the chip reports a second surface |
+
+## metrics
+
+| Name | Value | Unit | Source | Note |
+| --- | --- | --- | --- | --- |
+| slice_half_height_m | 0.05 | m | assumed | Slice is breast height +/- this (plan section 5) |
+| arc_bin_deg | 5.0 | deg | assumed | Arc coverage is counted in bins of this width |
+| arc_min_points | 3 | points | assumed | Points needed for a bin to count as covered, so stray points do not |
 
 ## cache
 
@@ -146,15 +167,15 @@ Assumed physical values. This list is the starting point of the hardware test pl
 - `trunk.lean_max_deg` = 2.0 deg: Lean drawn uniformly from 0 to this
 - `trunk.bark_min_m` = 0.002 m: Bark height field, lowest to highest point
 - `trunk.bark_max_m` = 0.004 m: Bark height field, lowest to highest point
-- `trunk.bark_corr_m` = 0.03 m: Typical width of a bark ridge around the trunk
+- `trunk.bark_corr_m` = 0.03 m: Correlation length of bark relief around the trunk
+- `trunk.bark_corr_vertical_m` = 0.3 m: Correlation length of bark relief along the trunk
 - `trajectory.turn_smooth_s` = 0.5 s: Smoothing of turns at lane ends
 - `trajectory.bob_amp_m` = 0.03 m: Vertical gait bob
 - `trajectory.gait_hz` = 1.8 Hz: Step frequency
 - `trajectory.wobble_deg` = 2.0 deg: Roll and pitch wobble amplitude
 - `sensor.range_rule` = first_peak -: first_peak / mean / strongest_peak
 - `sensor.cluster_gap_m` = 0.05 m: Depth gap that separates two surfaces inside a zone
-- `sensor.first_peak_min_weight` = 0.25 -: Share of a zone needed to count as a peak
-- `sensor.mixed_span_m` = 0.05 m: Zone is flagged mixed if its depths span more than this
+- `sensor.first_peak_min_weight` = 0.25 -: Share of a zone needed to count as a peak or second return
 - `sensor.exposure_exponent` = 0.5 -: D5: noise scales with (ref/exposure)^this
 - `sensor.thermal_delta_c` = 5.0 degC: Temperature above calibration temperature
 - `sensor.dropout_far_start` = 0.8 -: Dropout starts to rise at this share of range_max_m
@@ -162,7 +183,8 @@ Assumed physical values. This list is the starting point of the hardware test pl
 - `sensor.outlier_prob` = 0.0075 -: Random returns; middle of plan range 0.5-1%
 - `pose.drift_frac` = 0.01 -: D2: std of velocity error as share of walking speed, each horizontal axis
 - `pose.drift_corr_m` = 10.0 m: D2: distance over which the drift direction changes
-- `pose.yaw_drift_per_deg` = 0.01 deg: D3: std of the random heading error added by each 1 deg turned
+- `pose.gyro_scale_max` = 0.005 -: D3: gyro scale-factor error, one value per run, uniform within +/- this
+- `pose.yaw_drift_per_deg` = 0.01 deg: D3: pessimistic mode only (layers.heading_turn_random): std of random heading error per 1 deg turned
 - `pose.gyro_bias_std_deg_s` = 0.005 deg/s: D3: leftover wandering gyro bias; ST publishes no value
 - `pose.gyro_bias_corr_s` = 100.0 s: D3: time over which the bias wanders
 - `pose.yaw_drift_deg_per_m` = 0.0 deg/m: Plan 4.4 parameter, constant-rate drift; off by default

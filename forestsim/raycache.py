@@ -4,30 +4,18 @@ The cached values depend only on geometry, so noise and pose trials can reuse th
 ground truth: they are kept in a separate file that only metrics may open.
 """
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 
 import numpy as np
 import open3d as o3d
 
 from .config import ROOT
-from .sensor import RULES, combine_subrays, subray_directions
+from .sensor import CleanScan, combine_subrays, subray_directions
 
-VERSION = 1             # raise when the geometry code changes, so old caches are not reused
+VERSION = 2             # raise when the geometry code changes, so old caches are not reused
 KEYS = ["run.seed", "plot", "trunk", "trajectory", "sensor.zones_h", "sensor.zones_v", "sensor.fov_h_deg",
-        "sensor.fov_v_deg", "sensor.frame_rate_hz", "sensor.subrays", "sensor.cluster_gap_m",
+        "sensor.fov_v_deg", "sensor.frame_rate_hz", "sensor.subrays", "sensor.range_rule", "sensor.cluster_gap_m",
         "sensor.first_peak_min_weight", "sensor.range_max_m", "cache.range_unit_m"]
-SPAN_MAX = 65535        # uint16 code for "part of the zone hit nothing or something very far away"
-
-
-@dataclass
-class CleanScan:
-    """Error-free zone returns for every frame, (frames, zones)."""
-    ranges: np.ndarray      # (3, frames, zones) in RULES order, metres, nan = no return
-    span: np.ndarray        # metres, inf = open edge
-    cos_inc: np.ndarray
-
-    def by_rule(self, rule):
-        return self.ranges[RULES.index(rule)]
+COS_STEPS = 255         # incidence cosine is stored in one byte
 
 
 def make_scene(trees, ground_half_size=200.0):
@@ -51,7 +39,8 @@ def cast(cfg, scene, rot, pos):
     cos = np.abs(np.einsum("fzmi,fzmi->fzm", ans["primitive_normals"].numpy(), world))
     return combine_subrays(ans["t_hit"].numpy().reshape(-1, m), cos.reshape(-1, m),
                            ans["geometry_ids"].numpy().astype(np.int64).reshape(-1, m),
-                           cfg["sensor.cluster_gap_m"], cfg["sensor.first_peak_min_weight"], cfg["sensor.range_max_m"])
+                           cfg["sensor.range_rule"], cfg["sensor.cluster_gap_m"], cfg["sensor.first_peak_min_weight"],
+                           cfg["sensor.range_max_m"])
 
 
 def _paths(cfg, index):
@@ -60,31 +49,32 @@ def _paths(cfg, index):
 
 
 def clean_scan(cfg, index, trees, traj):
-    """Clean scan for a plot, from the cache when available."""
+    """Clean scan for a plot under the configured mixing rule, from the cache when available."""
     path, truth_path = _paths(cfg, index)
-    unit = cfg["cache.range_unit_m"]
+    unit, rays = cfg["cache.range_unit_m"], cfg["sensor.subrays"] ** 2
     if not (path.exists() and truth_path.exists()):
         scene, step = make_scene(trees), cfg["cache.chunk_frames"]
 
         def chunk(a):
             c = cast(cfg, scene, traj.rot[a:a + step], traj.pos[a:a + step])
             f = len(traj.t[a:a + step])
-            code = np.nan_to_num(np.round(c["ranges"] / unit), nan=0)
-            return (np.where(code > SPAN_MAX, 0, code).astype(np.uint16).reshape(3, f, -1),
-                          np.minimum(np.nan_to_num(c["span"] / unit, nan=SPAN_MAX, posinf=SPAN_MAX), SPAN_MAX).astype(np.uint16).reshape(f, -1),
-                          np.round(np.nan_to_num(c["cos"]) * 255).astype(np.uint8).reshape(f, -1),
-                          c["hit_id"].astype(np.int16).reshape(f, -1))
+            packed = {"range": np.nan_to_num(np.round(c["range"] / unit)).astype(np.uint16),
+                      "second_range": np.nan_to_num(np.round(c["second_range"] / unit)).astype(np.uint16),
+                      "cos": np.round(c["cos"] * COS_STEPS).astype(np.uint8),
+                      "hits": np.round(c["fraction"] * rays).astype(np.uint8),
+                      "hit_id": c["hit_id"].astype(np.int16)}
+            return {k: v.reshape(f, -1) for k, v in packed.items()}
 
         with ThreadPoolExecutor(cfg["cache.threads"]) as pool:
             parts = list(pool.map(chunk, range(0, len(traj.t), step)))
-        r, s, c, h = (np.concatenate(p, axis=1 if i == 0 else 0) for i, p in enumerate(zip(*parts)))
+        data = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]}
         path.parent.mkdir(exist_ok=True)
-        np.savez(truth_path, hit_id=h)
-        np.savez(path, ranges=r, span=s, cos=c)
+        np.savez(truth_path, hit_id=data.pop("hit_id"))
+        np.savez(path, **data)
     with np.load(path) as f:
-        r, s, c = f["ranges"], f["span"], f["cos"]
-    return CleanScan(np.where(r == 0, np.nan, r * np.float32(unit)),
-                     np.where(s == SPAN_MAX, np.inf, s * np.float32(unit)), c / np.float32(255))
+        r, r2, cos, hits = f["range"], f["second_range"], f["cos"], f["hits"]
+    return CleanScan(np.where(r == 0, np.nan, r * np.float32(unit)), np.where(r2 == 0, np.nan, r2 * np.float32(unit)),
+                     cos / np.float32(COS_STEPS), hits / np.float32(rays))
 
 
 def true_hit_ids(cfg, index):

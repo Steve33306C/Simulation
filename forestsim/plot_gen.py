@@ -15,8 +15,8 @@ class Tree:
     vertices: np.ndarray
     triangles: np.ndarray
     true_section: np.ndarray      # cross-section outline at breast height, (n, 2)
-    true_dbh: float               # tape girth / pi (D4)
-    true_area_dbh: float          # sqrt(4 * area / pi), for reference
+    true_dbh: float               # primary truth: tape girth / pi (D4)
+    true_area_dbh: float          # second truth: sqrt(4 * area / pi) (D4)
     nominal_dbh: float            # 2 * R0
     true_caliper: tuple           # (min, max) width
 
@@ -40,12 +40,16 @@ def caliper_range(points, directions=180):
     return float(width.min()), float(width.max())
 
 
-def bark_field(rng, n_z, n_theta, radius, height, corr):
-    """Random bark relief (n_z, n_theta): zero mean, ``height`` from lowest to highest point."""
+def bark_field(rng, n_z, n_theta, radius, step, height, corr, corr_vertical):
+    """Random bark relief (n_z, n_theta): zero mean, ``height`` from lowest to highest point.
+
+    Smoothed around the trunk and along it; points one correlation length apart correlate by 1/e.
+    """
     white = rng.normal(size=(n_z, n_theta))
-    k = np.fft.fftfreq(n_theta, 1 / n_theta)
-    smooth = np.exp(-0.5 * (k * corr / (2 * radius)) ** 2)
-    h = np.fft.ifft(np.fft.fft(white, axis=1) * smooth, axis=1).real
+    around = np.fft.fftfreq(n_theta, 1 / n_theta) / radius      # waves per metre, times 2 pi
+    along = 2 * np.pi * np.fft.fftfreq(n_z, step)
+    smooth = np.exp(-((around * corr) ** 2 + (along[:, None] * corr_vertical) ** 2) / 8)
+    h = np.fft.ifft2(np.fft.fft2(white) * smooth).real
     h -= h.mean()
     return h * height / np.ptp(h)
 
@@ -67,7 +71,8 @@ def make_tree(cfg, rng, tree_id, x, y, nominal_dbh):
     lean = np.tan(np.radians(rng.uniform(0, cfg["trunk.lean_max_deg"])))
     lean_dir = rng.uniform(0, 2 * np.pi)
     bark_h = rng.uniform(cfg["trunk.bark_min_m"], cfg["trunk.bark_max_m"])
-    bark = bark_field(rng, len(z), n, r0, bark_h, cfg["trunk.bark_corr_m"])
+    bark = bark_field(rng, len(z), n, r0, cfg["trunk.layer_step_m"], bark_h, cfg["trunk.bark_corr_m"],
+                      cfg["trunk.bark_corr_vertical_m"])
 
     up = (z - bh)[:, None]
     r = r0 * shape[None, :] * (1 - taper * up) + bark

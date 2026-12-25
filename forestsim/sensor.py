@@ -1,69 +1,83 @@
-"""VL53L9CX zone model: sub-rays, mixing rule and switchable error layers (plan 4.3)."""
+"""VL53L9CX model: sub-rays, on-chip mixing rule and switchable error layers (plan 4.3).
+
+The output is what the chip reports per zone. Deciding which zones to trust, and converting ranges to
+points, is the pipeline's job.
+"""
 from dataclasses import dataclass
 
 import numpy as np
 
+from .geometry import grid_directions
+
 RULES = ("first_peak", "mean", "strongest_peak")
 
 
-def _directions(cfg, per_zone):
-    """Unit vectors on a grid of ``per_zone`` samples per zone side, equal steps in angle."""
-    nh, nv = cfg["sensor.zones_h"] * per_zone, cfg["sensor.zones_v"] * per_zone
-    a = np.radians(((np.arange(nh) + 0.5) / nh - 0.5) * cfg["sensor.fov_h_deg"])
-    b = np.radians(((np.arange(nv) + 0.5) / nv - 0.5) * cfg["sensor.fov_v_deg"])
-    d = np.stack([np.broadcast_to(np.tan(a), (nv, nh)), np.broadcast_to(np.tan(b)[:, None], (nv, nh)), np.ones((nv, nh))], -1)
-    return d / np.linalg.norm(d, axis=-1, keepdims=True)
+@dataclass
+class CleanScan:
+    """Error-free returns for every frame, (frames, zones)."""
+    range: np.ndarray           # reported surface (m), nan = no return
+    second_range: np.ndarray    # second surface (m), nan = none
+    cos_inc: np.ndarray         # mean incidence cosine on the reported surface
+    fraction: np.ndarray        # share of sub-rays that hit the reported surface
 
 
-def zone_directions(cfg):
-    """Centre direction of each zone in the sensor frame, (zones, 3), row by row."""
-    return _directions(cfg, 1).reshape(-1, 3)
+@dataclass
+class SensorFrames:
+    """What the chip outputs, (frames, zones)."""
+    range: np.ndarray           # measured range (m), nan = no return
+    signal: np.ndarray          # signal-strength proxy, 0 to 1
+    has_second: np.ndarray      # True when a second surface was reported
+    second_range: np.ndarray    # its measured range (m), nan = none
 
 
 def subray_directions(cfg):
     """Sub-ray directions in the sensor frame, (zones, n*n, 3)."""
     n, nv, nh = cfg["sensor.subrays"], cfg["sensor.zones_v"], cfg["sensor.zones_h"]
-    d = _directions(cfg, n).reshape(nv, n, nh, n, 3)
+    d = grid_directions(cfg, n).reshape(nv, n, nh, n, 3)
     return d.transpose(0, 2, 1, 3, 4).reshape(nv * nh, n * n, 3)
 
 
-def combine_subrays(depth, cos_inc, hit_id, gap, min_weight, max_range=np.inf):
-    """Fast version of ``combine_full`` (same arguments and result).
+def combine_subrays(depth, cos_inc, hit_id, rule, gap, min_weight, max_range=np.inf):
+    """Merge the sub-rays of each zone, (zones, m), into the returns the chip would report.
 
-    A zone whose depths all lie within ``gap`` is one surface, so it needs a plain mean and no sorting.
-    Zones with nothing closer than ``max_range`` cannot give a valid return and are left empty.
+    Sub-rays that miss (``inf``) or hit beyond ``max_range`` return no light. Returns a dict with
+    ``range``, ``second_range``, ``cos``, ``fraction`` and ``hit_id``. Same result as
+    ``combine_full``, but a zone that sees one surface only needs a plain mean, not sorting.
     """
-    z = len(depth)
+    z, m = depth.shape
+    depth = np.where(depth > max_range, np.inf, depth)
     near, far = depth.min(1), depth.max(1)
-    seen = np.isfinite(near) & (near <= max_range)
-    simple = seen & (far <= near + gap)
-    out = {"ranges": np.full((len(RULES), z), np.nan), "span": np.full(z, np.inf),
-           "cos": np.full(z, np.nan), "hit_id": np.full(z, -1, np.int64)}
-    out["ranges"][:, simple] = depth[simple].mean(1, dtype=np.float64)
-    out["span"][simple] = far[simple] - near[simple]
+    simple = np.isfinite(far) & (far <= near + gap)
+    rest = np.isfinite(near) & ~simple
+    out = {"range": np.full(z, np.nan), "second_range": np.full(z, np.nan), "cos": np.zeros(z),
+           "fraction": np.zeros(z), "hit_id": np.full(z, -1, np.int64)}
+    out["range"][simple] = depth[simple].mean(1, dtype=np.float64)
     out["cos"][simple] = cos_inc[simple].mean(1, dtype=np.float64)
+    out["fraction"][simple] = 1.0
     out["hit_id"][simple] = hit_id[simple, depth[simple].argmin(1)]
-    rest = seen & ~simple
     if rest.any():
-        full = combine_full(depth[rest], cos_inc[rest], hit_id[rest], gap, min_weight)
-        for k, v in full.items():
-            out[k][..., rest] = v
+        for k, v in combine_full(depth[rest], cos_inc[rest], hit_id[rest], rule, gap, min_weight).items():
+            out[k][rest] = v
     return out
 
 
-def combine_full(depth, cos_inc, hit_id, gap, min_weight):
-    """Reduce sub-ray depths (zones, m) to one return per zone under each mixing rule.
+def combine_full(depth, cos_inc, hit_id, rule, gap, min_weight):
+    """Merge sub-rays by grouping sorted depths into surfaces separated by more than ``gap``.
 
-    Misses are ``inf``. Returns a dict with ranges ``(3, zones)`` in RULES order (nan = no return),
-    the depth ``span`` (inf when part of the zone hits nothing), and the incidence cosine and hit ID
-    of the first-peak surface.
+    The ``mean`` rule stands for a chip that cannot tell surfaces apart, so it blends all hits and
+    never reports a second return. The other rules report the strongest remaining surface as second
+    return when it holds at least ``min_weight`` of the zone.
     """
+    if rule not in RULES:
+        raise ValueError(f"Unknown range rule {rule}")
     z, m = depth.shape
     order = np.argsort(depth, axis=1)
     d = np.take_along_axis(depth, order, 1)
     ok = np.isfinite(d)
     with np.errstate(invalid="ignore"):
         lab = np.concatenate([np.zeros((z, 1), int), np.cumsum(np.diff(d, axis=1) > gap, axis=1)], 1)
+    if rule == "mean":
+        lab[:] = 0
     flat = (lab + m * np.arange(z)[:, None]).ravel()
 
     def total(v):
@@ -71,18 +85,19 @@ def combine_full(depth, cos_inc, hit_id, gap, min_weight):
 
     weight, dsum = total(ok.astype(float)), total(np.where(ok, d, 0))
     csum = total(np.where(ok, np.take_along_axis(cos_inc, order, 1), 0))
-    big = weight >= min_weight * m
-    strongest = weight.argmax(1)
-    first = np.where(big.any(1), big.argmax(1), strongest)
-    row = np.arange(z)
-    hits = ok.sum(1)
+    row, chosen, big = np.arange(z), weight.argmax(1), weight >= min_weight * m
+    if rule == "first_peak":
+        chosen = np.where(big.any(1), big.argmax(1), chosen)
+    w = weight[row, chosen]
+    left = weight.copy()
+    left[row, chosen] = 0
+    other = left.argmax(1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        ranges = np.stack([dsum[row, first] / weight[row, first], dsum.sum(1) / hits,
-                           dsum[row, strongest] / weight[row, strongest]])
-        cos = csum[row, first] / weight[row, first]
-        span = np.where(hits == m, d[:, -1] - d[:, 0], np.inf)
-    ids = np.take_along_axis(hit_id, order, 1)[row, (lab == first[:, None]).argmax(1)]
-    return {"ranges": ranges, "span": span, "cos": cos, "hit_id": np.where(hits > 0, ids, -1)}
+        rng = dsum[row, chosen] / w
+        cos = np.where(w > 0, csum[row, chosen] / w, 0)
+        second = np.where(left[row, other] >= min_weight * m, dsum[row, other] / left[row, other], np.nan)
+    ids = np.take_along_axis(hit_id, order, 1)[row, (lab == chosen[:, None]).argmax(1)]
+    return {"range": rng, "second_range": second, "cos": cos, "fraction": w / m, "hit_id": np.where(w > 0, ids, -1)}
 
 
 @dataclass
@@ -93,11 +108,20 @@ class Device:
     scale: float
 
 
+def bias_limit(cfg, r):
+    """Largest total range error the datasheet allows at range ``r`` (Table 27)."""
+    return np.where(r < cfg["sensor.bias_split_m"], cfg["sensor.offset_max_m"], cfg["sensor.scale_max"] * r)
+
+
 def draw_device(cfg, rng):
-    """Draw one uncalibrated sensor within the datasheet limits."""
+    """Draw one uncalibrated sensor whose offset and scale together stay within the datasheet limit."""
     zones = cfg["sensor.zones_h"] * cfg["sensor.zones_v"]
-    return Device(rng.normal(0, cfg["sensor.zone_offset_std_m"], zones),
-                  rng.uniform(-1, 1) * cfg["sensor.offset_max_m"], rng.uniform(-1, 1) * cfg["sensor.scale_max"])
+    fixed = rng.normal(0, cfg["sensor.zone_offset_std_m"], zones)
+    b, s = rng.uniform(-1, 1, 2) * [cfg["sensor.offset_max_m"], cfg["sensor.scale_max"]]
+    # The error is a straight line in r, so it can only exceed the limit first at these ranges.
+    r = np.array([cfg["sensor.bias_range_min_m"], cfg["sensor.bias_split_m"], cfg["sensor.bias_range_max_m"]])
+    shrink = min(1.0, float((bias_limit(cfg, r) / np.maximum(abs(b + s * r), np.finfo(float).tiny)).min()))
+    return Device(fixed, float(b * shrink), float(s * shrink))
 
 
 def noise_std(cfg, r):
@@ -106,31 +130,41 @@ def noise_std(cfg, r):
     return base * (cfg["sensor.exposure_ref_ms"] / cfg["sensor.exposure_ms"]) ** cfg["sensor.exposure_exponent"]
 
 
-def measure(cfg, rng, device, clean, span, cos_inc):
-    """Turn clean zone ranges (frames, zones) into measured ranges.
+def measure(cfg, rng, device, scan):
+    """Turn a clean scan into sensor output. Each error layer can be switched off.
 
-    Returns ``(range, mixed)``; invalid zones are nan. Each error layer can be switched off.
+    Both returns get the same fixed errors and separate random noise.
     """
-    r = clean.astype(np.float64)
     lo, hi = cfg["sensor.range_min_m"], cfg["sensor.range_max_m"]
-    valid = np.isfinite(r) & (r >= lo) & (r <= hi)
-    out = r.copy()
-    if cfg["layers.range_bias"]:
-        out = out * (1 + device.scale) + device.offset
-    if cfg["layers.fixed_pattern"]:
-        out = out + device.zone_offset
-    if cfg["layers.thermal"]:
-        out = out + cfg["sensor.thermal_m_per_c"] * cfg["sensor.thermal_delta_c"]
-    if cfg["layers.noise"]:
-        out = out + rng.normal(size=r.shape) * noise_std(cfg, r)
-    if cfg["layers.outliers"]:
-        hit = rng.random(r.shape) < cfg["sensor.outlier_prob"]
-        out = np.where(hit, rng.uniform(lo, hi, r.shape), out)
-    if cfg["layers.dropouts"]:
+
+    def with_errors(r):
+        out = r.astype(np.float64)
+        if cfg["layers.range_bias"]:
+            out = out * (1 + device.scale) + device.offset
+        if cfg["layers.fixed_pattern"]:
+            out = out + device.zone_offset
+        if cfg["layers.thermal"]:
+            out = out + cfg["sensor.thermal_m_per_c"] * cfg["sensor.thermal_delta_c"]
+        if cfg["layers.noise"]:
+            out = out + rng.normal(size=r.shape) * noise_std(cfg, r)
+        return out
+
+    def dropped(r, graze):
         far = cfg["sensor.dropout_far_start"]
         p_far = np.clip((r / hi - far) / (1 - far), 0, 1)
-        inc = np.degrees(np.arccos(np.clip(cos_inc, 0, 1)))
-        p_graze = np.clip((inc - cfg["sensor.grazing_deg"]) / (90 - cfg["sensor.grazing_deg"]), 0, 1)
-        p = 1 - (1 - cfg["sensor.dropout_base"]) * (1 - p_far) * (1 - p_graze)
-        valid &= rng.random(r.shape) >= p
-    return np.where(valid, out, np.nan), span > cfg["sensor.mixed_span_m"]
+        return rng.random(r.shape) >= (1 - cfg["sensor.dropout_base"]) * (1 - p_far) * (1 - graze)
+
+    first, second = with_errors(scan.range), with_errors(scan.second_range)
+    valid = np.isfinite(scan.range) & (scan.range >= lo) & (scan.range <= hi)
+    if cfg["layers.outliers"]:
+        hit = rng.random(first.shape) < cfg["sensor.outlier_prob"]
+        first = np.where(hit, rng.uniform(lo, hi, first.shape), first)
+    valid_second = np.isfinite(second)
+    if cfg["layers.dropouts"]:
+        inc = np.degrees(np.arccos(np.clip(scan.cos_inc, 0, 1)))
+        graze = np.clip((inc - cfg["sensor.grazing_deg"]) / (90 - cfg["sensor.grazing_deg"]), 0, 1)
+        valid &= ~dropped(scan.range, graze)
+        valid_second &= ~dropped(scan.second_range, 0.0)
+    valid_second &= valid
+    return SensorFrames(np.where(valid, first, np.nan), np.where(valid, scan.fraction * scan.cos_inc, 0.0),
+                        valid_second, np.where(valid_second, second, np.nan))
