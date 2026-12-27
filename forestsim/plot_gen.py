@@ -89,6 +89,15 @@ def make_tree(cfg, rng, tree_id, x, y, nominal_dbh):
                 float(np.sqrt(4 * outline_area(section) / np.pi)), nominal_dbh, caliper_range(section))
 
 
+def make_pipe(radius, height, x, y, segments):
+    """Upright round pipe standing on z = 0, for the bench calibration. Returns ``(vertices, triangles)``."""
+    th = np.arange(segments) * 2 * np.pi / segments
+    ring = np.stack([x + radius * np.cos(th), y + radius * np.sin(th)], -1)
+    verts = np.vstack([np.column_stack([ring, np.full(segments, z)]) for z in (0.0, height)])
+    a, b = np.arange(segments), (np.arange(segments) + 1) % segments
+    return verts, np.vstack([np.stack([a, b, b + segments], -1), np.stack([a, b + segments, a + segments], -1)])
+
+
 def make_plot(cfg, index):
     """Generate plantation block number ``index``. Rows run along x and are stacked along y."""
     rng = cfg.rng("plot", index)

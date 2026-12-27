@@ -75,7 +75,7 @@ def parameters_markdown(cfg):
                 todo.append(f"- `{sec}.{name}` = {p['value']} {p['unit']}: {p['note'].replace('|', '/')}")
         out.append("")
     out += ["## To be replaced by measurement", "",
-            "Assumed physical values. This list is the starting point of the hardware test plan.", ""] + todo
+            "Assumed physical values. The most important tests are ranked in `HOW_IT_WORKS.md`, Hardware test list.", ""] + todo
     return "\n".join(out) + "\n"
 
 

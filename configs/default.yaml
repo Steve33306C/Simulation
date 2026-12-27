@@ -107,15 +107,66 @@ pose:
   extrinsic_pos_m: {value: 0.002, unit: m, source: assumed, note: "Size of fixed mounting offset, random direction"}
   extrinsic_rot_deg: {value: 0.3, unit: deg, source: assumed, note: "Size of fixed mounting tilt, random axis"}
 
+calibration:
+  enabled: {value: true, unit: "-", source: assumed, role: choice, note: "Apply the bench calibration to field data"}
+  pipe_diameters_m: {value: [0.110, 0.160, 0.200], unit: m, source: assumed, role: choice, note: "PVC pipe sizes (plan 4.5)"}
+  distances_m: {value: [1.0, 1.5, 2.0, 3.0], unit: m, source: assumed, role: choice, note: "Sensor to pipe axis (plan 4.5)"}
+  pipe_length_m: {value: 2.0, unit: m, source: assumed, role: choice, note: "Pipe stands upright, centred on the sensor"}
+  frames: {value: 100, unit: frames, source: assumed, role: choice, note: "Frames recorded per pipe and distance"}
+  footprint_samples: {value: 8, unit: "-", source: assumed, role: choice, note: "Samples per zone side when computing the expected range"}
+  placement_std_m: {value: 0.001, unit: m, source: assumed, note: "Error in setting each bench distance"}
+
 pipeline:
   max_fit_range_m: {value: 3.5, unit: m, source: assumed, role: choice, note: "Ignore points beyond this range (plan section 5)"}
   min_signal: {value: 0.25, unit: "-", source: assumed, role: choice, note: "Drop zones with a weaker signal; a full zone reaches this at about 75 deg incidence"}
   reject_if_second_return: {value: true, unit: "-", source: assumed, role: choice, note: "Drop zones where the chip reports a second surface"}
+  registration: {value: true, unit: "-", source: assumed, role: choice, note: "Align views before fitting; switched off for comparison in E4"}
+  detect_z_min_m: {value: 1.0, unit: "m", source: assumed, role: choice, note: "Height band used to find trunks (plan section 5)"}
+  detect_z_max_m: {value: 1.6, unit: "m", source: assumed, role: choice, note: "Height band used to find trunks (plan section 5)"}
+  cluster_cell_m: {value: 0.02, unit: "m", source: assumed, role: choice, note: "Grid cell used to thin points before clustering"}
+  cluster_eps_m: {value: 0.06, unit: "m", source: assumed, role: choice, note: "DBSCAN neighbour distance"}
+  cluster_min_cells: {value: 4, unit: "cells", source: assumed, role: choice, note: "DBSCAN: occupied cells needed nearby, so stray points are dropped"}
+  trunk_min_points: {value: 30, unit: "points", source: assumed, role: choice, note: "Smallest cluster accepted as a trunk"}
+  trunk_min_radius_m: {value: 0.05, unit: "m", source: assumed, role: choice, note: "Smallest radius accepted as a trunk"}
+  trunk_max_radius_m: {value: 0.4, unit: "m", source: assumed, role: choice, note: "Largest radius accepted as a trunk"}
+  trunk_max_spread_m: {value: 0.03, unit: "m", source: assumed, role: choice, note: "Largest scatter around the circle accepted as a trunk"}
+  piece_m: {value: 0.5, unit: "m", source: assumed, role: choice, note: "Length of walk searched for trunks at a time"}
+  match_gate_m: {value: 1.5, unit: "m", source: assumed, role: choice, note: "A sighting this close to a known trunk is the same trunk"}
+  landmark_sd_m: {value: 0.03, unit: "m", source: assumed, role: choice, note: "Expected error of a trunk centre from one short piece of walk"}
+  landmark_min_sightings: {value: 2, unit: "-", source: assumed, role: choice, note: "Sightings needed before a trunk is used for alignment"}
+  coarse_node_m: {value: 2.0, unit: "m", source: assumed, role: choice, note: "Spacing of pose corrections in the coarse step"}
+  fine_node_m: {value: 0.5, unit: "m", source: assumed, role: choice, note: "Spacing of pose corrections in the fine step"}
+  drift_prior_frac: {value: 0.03, unit: "-", source: assumed, role: choice, note: "Position drift the alignment expects, per distance walked; loose on purpose"}
+  drift_change_prior: {value: 0.007, unit: "m^-0.5", source: assumed, role: choice, note: "How fast the drift may change: expected change of shift per step is this times step^1.5"}
+  gyro_scale_prior: {value: 0.01, unit: "-", source: assumed, role: choice, note: "Gyro scale error the alignment expects; one unknown per walk"}
+  turn_prior_deg: {value: 0.05, unit: "deg", source: assumed, role: choice, note: "Heading drift the alignment expects between corrections"}
+  turn_prior_frac: {value: 0.001, unit: "-", source: assumed, role: choice, note: "Extra heading drift expected per amount turned"}
+  align_z_min_m: {value: 0.5, unit: "m", source: assumed, role: choice, note: "Trunk band used by ICP (plan section 5)"}
+  align_z_max_m: {value: 2.5, unit: "m", source: assumed, role: choice, note: "Trunk band used by ICP (plan section 5)"}
+  align_max_range_m: {value: 6.0, unit: "m", source: assumed, role: choice, note: "Alignment may use trunks this far away; DBH itself uses max_fit_range_m"}
+  align_sd_factor: {value: 5.0, unit: "-", source: assumed, role: choice, note: "Trust points this many times less than their noise alone suggests, because nearby points share errors"}
+  pointing_sd_deg: {value: 0.1, unit: "deg", source: assumed, role: choice, note: "Pointing error the alignment expects per point; lowers the weight of grazing views"}
+  align_max_points: {value: 100000, unit: "points", source: assumed, role: choice, note: "ICP uses about this many points"}
+  align_gates_m: {value: [0.2, 0.15, 0.1, 0.08, 0.06, 0.05, 0.05, 0.05], unit: "m", source: assumed, role: choice, note: "ICP: farthest point used in each iteration"}
+  lean_prior_deg: {value: 3.0, unit: "deg", source: assumed, role: choice, note: "Trunk lean the ICP model expects"}
+  taper_prior: {value: 0.03, unit: "1/m", source: assumed, role: choice, note: "Trunk taper the ICP model expects, share of radius per metre"}
+  outline_harmonics: {value: 6, unit: "-", source: assumed, role: choice, note: "Detail of the smooth trunk outline"}
+  shape_prior_frac: {value: 0.03, unit: "-", source: assumed, role: choice, note: "Expected size of outline harmonic 2, share of radius; harmonic k expects (2/k)^2 of this"}
+  fit_iterations: {value: 10, unit: "-", source: assumed, role: choice, note: "Reweighting steps in the circle and outline fits"}
+  tukey_cut: {value: 4.0, unit: "-", source: assumed, role: choice, note: "Points beyond this many standard deviations get no weight"}
+  spread_floor_m: {value: 0.0005, unit: "m", source: assumed, role: choice, note: "Smallest scatter assumed when weighting points"}
+  footprint_min_cos: {value: 0.3, unit: "-", source: assumed, role: choice, note: "Limits the zone-width correction at grazing incidence"}
+  slice_min_points: {value: 20, unit: "points", source: assumed, role: choice, note: "Fewest slice points for a measurement"}
+  min_arc_deg: {value: 240.0, unit: "deg", source: assumed, role: choice, note: "Coverage needed to use estimator B (plan section 5)"}
 
 metrics:
   slice_half_height_m: {value: 0.05, unit: m, source: assumed, role: choice, note: "Slice is breast height +/- this (plan section 5)"}
   arc_bin_deg: {value: 5.0, unit: deg, source: assumed, role: choice, note: "Arc coverage is counted in bins of this width"}
   arc_min_points: {value: 3, unit: points, source: assumed, role: choice, note: "Points needed for a bin to count as covered, so stray points do not"}
+  match_gate_m: {value: 0.5, unit: "m", source: assumed, role: choice, note: "Measured and true tree must be this close (plan section 6)"}
+  map_fit_gates_m: {value: [2.5, 1.0, 0.5], unit: "m", source: assumed, role: choice, note: "Pairing distances while laying the phone map over the true one"}
+  h1_tolerance: {value: 0.05, unit: "-", source: assumed, role: choice, note: "H1: allowed relative DBH error"}
+  bootstrap_samples: {value: 2000, unit: "-", source: assumed, role: choice, note: "Resamples of plots for the 95% interval"}
 
 cache:
   range_unit_m: {value: 0.0002, unit: m, source: assumed, role: choice, note: "Storage step for cached ranges"}

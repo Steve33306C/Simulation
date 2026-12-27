@@ -1,0 +1,11 @@
+# E4 Pose drift sweep: how much phone tracking error can the method tolerate?
+# Each sweep varies one parameter and keeps all others at their "realistic" defaults.
+id: E4
+overrides: {}
+compare:
+  pipeline.registration: [true, false]
+sweeps:
+  pose.drift_frac: [0.0, 0.005, 0.01, 0.015, 0.02, 0.03]
+  pose.jitter_pos_m: [0.0, 0.002, 0.005, 0.01]
+  # Heading drift is dominated by this assumed raw-gyro value; camera tracking would likely do better.
+  pose.gyro_bias_std_deg_s: [0.0, 0.0025, 0.005, 0.01, 0.02, 0.04]

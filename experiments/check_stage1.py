@@ -36,7 +36,7 @@ print(f"horizontal pose error: max {drift.max():.2f} m; heading error at end {(h
 
 # What the data could support per tree, judged with ground truth (not part of the pipeline).
 ids, bh = true_hit_ids(cfg, 0), cfg["trunk.breast_height_m"]
-usable = select_zones(cfg, frames)
+usable = select_zones(cfg, frames, cfg["pipeline.max_fit_range_m"])
 on_tree = (ids >= 0) & (ids < len(trees))
 print(f"trunk zones within fitting range that the pipeline keeps: {usable[on_tree & (r < cfg['pipeline.max_fit_range_m'])].mean():.0%}")
 print("tree  DBH cm  widest view (kept zones)  slice points  arc deg  arc deg (1 point is enough)")

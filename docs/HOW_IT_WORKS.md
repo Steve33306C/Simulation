@@ -2,7 +2,7 @@
 
 Plain-language explanation for the team. It grows as each stage is built.
 
-## What is built so far (stage 1)
+## The simulated device (stage 1)
 
 1. **Plot** (`plot_gen.py`): makes a block of trunks with random size, shape, taper, lean and bark, and
    measures each one's true DBH the way a tape would.
@@ -13,17 +13,38 @@ Plain-language explanation for the team. It grows as each stage is built.
 4. **Ray cache** (`raycache.py`): finding what each ray hits is slow, so it is done once per plot and saved.
    Which tree was hit is saved in a separate file that the measuring pipeline must never open.
 5. **Phone pose** (`pose.py`): turns the true path into the slightly wrong path the phone would report.
-6. **First pipeline step** (`pipeline/preprocess.py`): decides which zones to trust, then turns distances into
-   3D points, as ST's software does on the phone side.
 
 `python -m experiments.check_stage1` runs all of these and draws `results/checks/stage1.png`.
 `python -m experiments.view_stage1` shows the same data in 3D (options in the README). Both are debug tools that
 use ground truth; the measuring pipeline never uses them.
 
-## Design decisions
+## Measuring the trees (stage 2)
 
-Agreed with the team on 25 Dec 2026, before any DBH result was seen.
-Where these differ from `SIMULATION_PLAN.md`, these take priority.
+**What the pipeline is given.** Only a `DeviceOutput` (`device.py`): the lidar's range images, the phone's estimated
+pose and the timestamps. It is built in one place (`simulate.py`). Tests check that it holds no truth and that the
+pipeline refuses anything else.
+
+**Before going to the forest: calibration** (`calibration.py`). The sensor scans PVC pipes of known size at known
+distances. Comparing measured with expected distances gives a range offset and scale, which are then removed from
+all field data. This brings the range error at 3 m from about 7 mm down to about 0.8 mm.
+
+**In the pipeline** (`pipeline/run.py`):
+1. **Choose zones and make points** (`preprocess.py`): keep zones with a good signal and no second surface, then
+   turn distances into 3D points with the phone's pose.
+2. **Coarse alignment** (`register.py`): cut the walk into half-metre pieces and find trunk centres in each. The
+   trunk centres are landmarks. Each new sighting is matched to the nearest known trunk, and the drift is solved so
+   that all sightings of a trunk agree.
+3. **Fine alignment, ICP** (`register.py`): predict where every ray should hit its trunk, compare with the measured
+   distance, and adjust the drift correction and the trunk shapes together until they agree best.
+4. **Find trunks** (`detect.py`): group the aligned points seen from above; keep groups that are round and trunk-sized.
+5. **Measure** (`fit.py`): take the slice at 1.3 m +/- 5 cm. Estimator A fits a circle. Estimator B fits a smooth
+   outline and converts its area to a diameter. B is the headline when at least 240 degrees were seen, otherwise A.
+
+**Checking the result** (`metrics.py`) is the only step that sees the truth.
+
+`python -m experiments.check_stage2` runs one complete trial and draws `results/checks/stage2.png`.
+
+## Design decisions
 
 ### D1. Five lanes, sweeping the device across both rows
 - **Decision (team):** keep the plan's 5 lanes for 4 rows. In the lanes between two rows, sweep the
@@ -60,6 +81,8 @@ Where these differ from `SIMULATION_PLAN.md`, these take priority.
   With the pessimistic mode on as well it is 2.28 degrees.
 - **Conservative:** real AR tracking also sees the scene through the camera, which would limit heading drift
   further.
+- **This is now the least certain number that matters:** the default heading drift is dominated by part 3, an assumed
+  raw-gyro value. E4 sweeps it (`pose.gyro_bias_std_deg_s`) as well as the position drift.
 - A wrong heading also bends the reported path, as in a real tracker.
 - Only heading drifts. Gravity keeps roll and pitch in check, so they get jitter only.
 
@@ -112,8 +135,59 @@ Where these differ from `SIMULATION_PLAN.md`, these take priority.
 - Zones are evenly spaced in angle. Movement during one 6 ms exposure is ignored.
 - Every third frame is used by default.
 
+### D11. Alignment uses landmarks, then ICP on all trunks at once
+- **Decision (team, 27 Dec 2026):** coarse alignment on trunk centres first, then ICP. Passes are expected to be tens of
+  centimetres to about 1 m and 1-2 degrees apart.
+- **How our ICP differs from the plan's baseline:** the plan suggested Open3D point-to-plane ICP of each pass against a
+  growing map. We solve all passes and all trunk shapes together instead. Opposite lanes see almost opposite sides
+  of a trunk, so the two halves could slide together or apart, and a fixed map would lock in early mistakes.
+- **What made it work,** found on development plots:
+  - using trunks up to 6 m away, seen from ahead and behind, so that opposite lanes share some bark. DBH itself still
+    uses points within 3.5 m;
+  - comparing distances along each ray. Comparing noisy points with the nearest surface pulled the halves together;
+  - using only zones that lie fully on the trunk. Zones hanging over the edge make it look wider;
+  - letting drift change only gradually, and treating the gyro scale error as one unknown for the whole walk.
+- **Assumption to remember:** a sudden jump in the phone's position, which real AR tracking can make, is not handled.
+- **Side effect:** alignment also absorbs most of a range offset, because it looks like standing closer or farther.
+  In a loop around one trunk, a 5 mm offset changes DBH by 1.5 mm with alignment and 8.7 mm without. E6 will show
+  how much calibration still matters.
+
+### D12. Correcting for zone width
+- A zone is about 5 cm wide at 2.9 m. The bark curves away inside it, so its average distance is slightly too long and
+  the trunk looks a few millimetres thin. The size of this follows from geometry, and the pipeline removes it.
+- The final DBH slice also uses only zones fully on the trunk. This removed a bias of about 2 mm (4 mm on small trees)
+  but lowers the arc coverage, because the edges of the view no longer count. On 8 development walks, trees with at
+  least 240 degrees fell from 99% to 86%. H3 asks for 95%, so this must be watched.
+
+### D13. Development plots and experiment plots are separate
+- The pipeline was developed on plots 100 and up. Experiments use plots 0-9, so the reported results come from plots
+  the pipeline was not adjusted on.
+
+### D14. Comparing with the truth
+- The phone's map as a whole may be shifted or turned. That does not affect DBH, so metrics first lay the map over the
+  true tree positions, then match trees within 0.5 m.
+- H4 time is calculated for a square hectare with the same lanes, including the moves between lanes.
+
+### D15. E0 (d) in detail
+- The rule "a range offset D changes DBH by -2D" holds for a fixed pose and zones facing the bark. A zone meeting the
+  bark at an angle moves it by only D cos(angle). The test checks -2D x mean cosine to 0.5 mm, and -2D to 20%.
+
 ## Known limitations
 - **Clean trunk edges (R7, deferred):** there are no distant trunks or canopy behind the trees, so trunk edges are
   often seen against empty space. Mixed edge zones are therefore cleaner than in a real forest, and results at
   trunk edges are optimistic.
+- **Heading drift** of ARCore is a guess based on a raw gyro. Camera tracking would likely do better.
+- **Noise mode:** the firmware runs in ultra-low-power mode, but the datasheet noise appears to be for regular mode.
+- **Signal strength** does not fall with range in the simulation. A real signal does, so far zones may be rejected.
+- **Zone directions are perfect.** A real lens has distortion, so each zone points slightly off its nominal direction.
+- Position jumps from AR tracking are not simulated.
 - Flat ground, no undergrowth and no rain or wet bark.
+
+## Hardware test list
+In order of importance. The full list of assumed values is at the end of `PARAMETERS.md`.
+1. **ARCore heading drift** while walking and sweeping: `pose.gyro_bias_std_deg_s`, `pose.gyro_scale_max`.
+2. ARCore position drift and jitter under canopy, including sudden jumps: `pose.drift_frac`, `pose.jitter_pos_m`.
+3. Range noise in ultra-low-power mode at 6 ms, compared with regular mode: `sensor.noise_short_m`, `sensor.noise_long_frac`.
+4. Signal strength against range and incidence angle, to set `pipeline.min_signal`.
+5. True pointing direction of each zone, for example by scanning a flat wall with marked targets.
+6. How the chip reports a zone that covers two surfaces: `sensor.range_rule`, `sensor.first_peak_min_weight`.

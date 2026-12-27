@@ -174,7 +174,7 @@ def slice_view(run, span, pose, colour_by, tree_id):
         raise SystemExit(f"--tree must be between 0 and {len(run.trees) - 1} for this plot.")
     tree, bh = run.trees[tree_id], cfg["trunk.breast_height_m"]
     mask, a, b = in_frames(run, span)
-    p, f, z = to_world(cfg, run.frames, select_zones(cfg, run.frames) & mask & (run.ids == tree_id), rot, pos)
+    p, f, z = to_world(cfg, run.frames, select_zones(cfg, run.frames, cfg["pipeline.max_fit_range_m"]) & mask & (run.ids == tree_id), rot, pos)
     keep = abs(p[:, 2] - bh) <= cfg["metrics.slice_half_height_m"]
     p, f, z = p[keep], f[keep], z[keep]
     r = run.frames.range[f, z]

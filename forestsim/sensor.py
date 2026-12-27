@@ -7,7 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .geometry import grid_directions
+from .device import SensorFrames
+from .geometry import grid_directions, noise_std
 
 RULES = ("first_peak", "mean", "strongest_peak")
 
@@ -19,15 +20,6 @@ class CleanScan:
     second_range: np.ndarray    # second surface (m), nan = none
     cos_inc: np.ndarray         # mean incidence cosine on the reported surface
     fraction: np.ndarray        # share of sub-rays that hit the reported surface
-
-
-@dataclass
-class SensorFrames:
-    """What the chip outputs, (frames, zones)."""
-    range: np.ndarray           # measured range (m), nan = no return
-    signal: np.ndarray          # signal-strength proxy, 0 to 1
-    has_second: np.ndarray      # True when a second surface was reported
-    second_range: np.ndarray    # its measured range (m), nan = none
 
 
 def subray_directions(cfg):
@@ -122,12 +114,6 @@ def draw_device(cfg, rng):
     r = np.array([cfg["sensor.bias_range_min_m"], cfg["sensor.bias_split_m"], cfg["sensor.bias_range_max_m"]])
     shrink = min(1.0, float((bias_limit(cfg, r) / np.maximum(abs(b + s * r), np.finfo(float).tiny)).min()))
     return Device(fixed, float(b * shrink), float(s * shrink))
-
-
-def noise_std(cfg, r):
-    """Temporal noise std (m) at range ``r``, scaled for exposure (D5)."""
-    base = np.where(r < cfg["sensor.noise_split_m"], cfg["sensor.noise_short_m"], cfg["sensor.noise_long_frac"] * r)
-    return base * (cfg["sensor.exposure_ref_ms"] / cfg["sensor.exposure_ms"]) ** cfg["sensor.exposure_exponent"]
 
 
 def measure(cfg, rng, device, scan):

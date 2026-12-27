@@ -68,12 +68,27 @@ def make_trajectory(cfg, index):
     ph = rng.uniform(0, 2 * np.pi, 4)
     yaw = np.radians(centre + swing * np.sin(2 * np.pi * cfg[T + "sweep_hz"] * t + ph[0]))
 
-    gait = 2 * np.pi * cfg[T + "gait_hz"] * t
-    pos = np.stack([np.interp(dist, cum, corners[:, 0]), np.interp(dist, cum, corners[:, 1]),
-                    cfg[T + "device_height_m"] + cfg[T + "bob_amp_m"] * np.sin(gait + ph[1])], -1)
-    w = np.radians(cfg[T + "wobble_deg"])
-    pitch, roll = w * np.sin(gait + ph[2]), w * np.sin(gait / 2 + ph[3])   # roll once per left-right stride
-    wobble = Rotation.from_euler("xz", np.stack([pitch, roll], -1)).as_matrix()
+    xy = np.stack([np.interp(dist, cum, corners[:, 0]), np.interp(dist, cum, corners[:, 1])], -1)
+    return _with_gait(cfg, t, xy, yaw, lanes[leg], ph[1:], float(cum[-1]))
 
+
+def make_loop(cfg, index, centre, radius):
+    """Walk once around a single tree, always facing it (experiment E5 and verification)."""
+    rng = cfg.rng("loop", index)
+    length, speed, rate = 2 * np.pi * radius, cfg["trajectory.speed_m_s"], cfg["sensor.frame_rate_hz"]
+    t = np.arange(int(length / speed * rate)) / rate
+    a = t * speed / radius
+    xy = np.asarray(centre) + radius * np.stack([np.cos(a), np.sin(a)], -1)
+    return _with_gait(cfg, t, xy, a + np.pi, np.zeros(len(t), int), rng.uniform(0, 2 * np.pi, 3), length)
+
+
+def _with_gait(cfg, t, xy, yaw, lanes, phase, length):
+    """Add bob and wobble to a smooth path, then keep every n-th frame."""
+    T = "trajectory."
+    gait = 2 * np.pi * cfg[T + "gait_hz"] * t
+    pos = np.column_stack([xy, cfg[T + "device_height_m"] + cfg[T + "bob_amp_m"] * np.sin(gait + phase[0])])
+    w = np.radians(cfg[T + "wobble_deg"])
+    pitch, roll = w * np.sin(gait + phase[1]), w * np.sin(gait / 2 + phase[2])   # roll once per left-right stride
+    wobble = Rotation.from_euler("xz", np.stack([pitch, roll], -1)).as_matrix()
     k = slice(None, None, cfg[T + "frame_decimation"])
-    return Trajectory(t[k], (look_rotation(yaw) @ wobble)[k], pos[k], lanes[leg][k], float(cum[-1]))
+    return Trajectory(t[k], (look_rotation(yaw) @ wobble)[k], pos[k], lanes[k], length)

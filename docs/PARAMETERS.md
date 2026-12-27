@@ -127,6 +127,18 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | extrinsic_pos_m | 0.002 | m | assumed | Size of fixed mounting offset, random direction |
 | extrinsic_rot_deg | 0.3 | deg | assumed | Size of fixed mounting tilt, random axis |
 
+## calibration
+
+| Name | Value | Unit | Source | Note |
+| --- | --- | --- | --- | --- |
+| enabled | True | - | assumed | Apply the bench calibration to field data |
+| pipe_diameters_m | [0.11, 0.16, 0.2] | m | assumed | PVC pipe sizes (plan 4.5) |
+| distances_m | [1.0, 1.5, 2.0, 3.0] | m | assumed | Sensor to pipe axis (plan 4.5) |
+| pipe_length_m | 2.0 | m | assumed | Pipe stands upright, centred on the sensor |
+| frames | 100 | frames | assumed | Frames recorded per pipe and distance |
+| footprint_samples | 8 | - | assumed | Samples per zone side when computing the expected range |
+| placement_std_m | 0.001 | m | assumed | Error in setting each bench distance |
+
 ## pipeline
 
 | Name | Value | Unit | Source | Note |
@@ -134,6 +146,44 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | max_fit_range_m | 3.5 | m | assumed | Ignore points beyond this range (plan section 5) |
 | min_signal | 0.25 | - | assumed | Drop zones with a weaker signal; a full zone reaches this at about 75 deg incidence |
 | reject_if_second_return | True | - | assumed | Drop zones where the chip reports a second surface |
+| registration | True | - | assumed | Align views before fitting; switched off for comparison in E4 |
+| detect_z_min_m | 1.0 | m | assumed | Height band used to find trunks (plan section 5) |
+| detect_z_max_m | 1.6 | m | assumed | Height band used to find trunks (plan section 5) |
+| cluster_cell_m | 0.02 | m | assumed | Grid cell used to thin points before clustering |
+| cluster_eps_m | 0.06 | m | assumed | DBSCAN neighbour distance |
+| cluster_min_cells | 4 | cells | assumed | DBSCAN: occupied cells needed nearby, so stray points are dropped |
+| trunk_min_points | 30 | points | assumed | Smallest cluster accepted as a trunk |
+| trunk_min_radius_m | 0.05 | m | assumed | Smallest radius accepted as a trunk |
+| trunk_max_radius_m | 0.4 | m | assumed | Largest radius accepted as a trunk |
+| trunk_max_spread_m | 0.03 | m | assumed | Largest scatter around the circle accepted as a trunk |
+| piece_m | 0.5 | m | assumed | Length of walk searched for trunks at a time |
+| match_gate_m | 1.5 | m | assumed | A sighting this close to a known trunk is the same trunk |
+| landmark_sd_m | 0.03 | m | assumed | Expected error of a trunk centre from one short piece of walk |
+| landmark_min_sightings | 2 | - | assumed | Sightings needed before a trunk is used for alignment |
+| coarse_node_m | 2.0 | m | assumed | Spacing of pose corrections in the coarse step |
+| fine_node_m | 0.5 | m | assumed | Spacing of pose corrections in the fine step |
+| drift_prior_frac | 0.03 | - | assumed | Position drift the alignment expects, per distance walked; loose on purpose |
+| drift_change_prior | 0.007 | m^-0.5 | assumed | How fast the drift may change: expected change of shift per step is this times step^1.5 |
+| gyro_scale_prior | 0.01 | - | assumed | Gyro scale error the alignment expects; one unknown per walk |
+| turn_prior_deg | 0.05 | deg | assumed | Heading drift the alignment expects between corrections |
+| turn_prior_frac | 0.001 | - | assumed | Extra heading drift expected per amount turned |
+| align_z_min_m | 0.5 | m | assumed | Trunk band used by ICP (plan section 5) |
+| align_z_max_m | 2.5 | m | assumed | Trunk band used by ICP (plan section 5) |
+| align_max_range_m | 6.0 | m | assumed | Alignment may use trunks this far away; DBH itself uses max_fit_range_m |
+| align_sd_factor | 5.0 | - | assumed | Trust points this many times less than their noise alone suggests, because nearby points share errors |
+| pointing_sd_deg | 0.1 | deg | assumed | Pointing error the alignment expects per point; lowers the weight of grazing views |
+| align_max_points | 100000 | points | assumed | ICP uses about this many points |
+| align_gates_m | [0.2, 0.15, 0.1, 0.08, 0.06, 0.05, 0.05, 0.05] | m | assumed | ICP: farthest point used in each iteration |
+| lean_prior_deg | 3.0 | deg | assumed | Trunk lean the ICP model expects |
+| taper_prior | 0.03 | 1/m | assumed | Trunk taper the ICP model expects, share of radius per metre |
+| outline_harmonics | 6 | - | assumed | Detail of the smooth trunk outline |
+| shape_prior_frac | 0.03 | - | assumed | Expected size of outline harmonic 2, share of radius; harmonic k expects (2/k)^2 of this |
+| fit_iterations | 10 | - | assumed | Reweighting steps in the circle and outline fits |
+| tukey_cut | 4.0 | - | assumed | Points beyond this many standard deviations get no weight |
+| spread_floor_m | 0.0005 | m | assumed | Smallest scatter assumed when weighting points |
+| footprint_min_cos | 0.3 | - | assumed | Limits the zone-width correction at grazing incidence |
+| slice_min_points | 20 | points | assumed | Fewest slice points for a measurement |
+| min_arc_deg | 240.0 | deg | assumed | Coverage needed to use estimator B (plan section 5) |
 
 ## metrics
 
@@ -142,6 +192,10 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | slice_half_height_m | 0.05 | m | assumed | Slice is breast height +/- this (plan section 5) |
 | arc_bin_deg | 5.0 | deg | assumed | Arc coverage is counted in bins of this width |
 | arc_min_points | 3 | points | assumed | Points needed for a bin to count as covered, so stray points do not |
+| match_gate_m | 0.5 | m | assumed | Measured and true tree must be this close (plan section 6) |
+| map_fit_gates_m | [2.5, 1.0, 0.5] | m | assumed | Pairing distances while laying the phone map over the true one |
+| h1_tolerance | 0.05 | - | assumed | H1: allowed relative DBH error |
+| bootstrap_samples | 2000 | - | assumed | Resamples of plots for the 95% interval |
 
 ## cache
 
@@ -153,7 +207,7 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 
 ## To be replaced by measurement
 
-Assumed physical values. This list is the starting point of the hardware test plan.
+Assumed physical values. The most important tests are ranked in `HOW_IT_WORKS.md`, Hardware test list.
 
 - `plot.position_jitter_m` = 0.2 m: Std of planting position error, each axis
 - `plot.missing_prob` = 0.03 -: Chance that a planting position is empty
@@ -193,3 +247,4 @@ Assumed physical values. This list is the starting point of the hardware test pl
 - `pose.sync_s` = 0.002 s: Pose is read this long after the lidar frame
 - `pose.extrinsic_pos_m` = 0.002 m: Size of fixed mounting offset, random direction
 - `pose.extrinsic_rot_deg` = 0.3 deg: Size of fixed mounting tilt, random axis
+- `calibration.placement_std_m` = 0.001 m: Error in setting each bench distance

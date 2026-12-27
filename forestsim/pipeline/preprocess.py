@@ -7,10 +7,10 @@ import numpy as np
 from ..geometry import grid_directions
 
 
-def select_zones(cfg, frames):
+def select_zones(cfg, frames, max_range):
     """Mask (frames, zones) of zones worth using, judged only from the sensor's own outputs."""
     r = frames.range
-    keep = np.isfinite(r) & (r >= cfg["sensor.range_min_m"]) & (r <= cfg["pipeline.max_fit_range_m"])
+    keep = np.isfinite(r) & (r >= cfg["sensor.range_min_m"]) & (r <= max_range)
     keep &= frames.signal >= cfg["pipeline.min_signal"]
     if cfg["pipeline.reject_if_second_return"]:
         keep &= ~frames.has_second

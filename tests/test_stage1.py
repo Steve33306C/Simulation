@@ -158,9 +158,9 @@ def test_pipeline_selects_zones_from_sensor_output_only():
     cfg = Config.load()
     f = SensorFrames(np.array([[2.0, 2.0, 2.0, 4.0, np.nan]]), np.array([[1.0, 0.1, 1.0, 1.0, 0.0]]),
                      np.array([[False, False, True, False, False]]), np.array([[np.nan, np.nan, 3.0, np.nan, np.nan]]))
-    assert select_zones(cfg, f).tolist() == [[True, False, False, False, False]]
+    assert select_zones(cfg, f, 3.5).tolist() == [[True, False, False, False, False]]
     loose = cfg.override({"pipeline.reject_if_second_return": False, "pipeline.min_signal": 0.0})
-    assert select_zones(loose, f).tolist() == [[True, True, True, False, False]]
+    assert select_zones(loose, f, 3.5).tolist() == [[True, True, True, False, False]]
 
 
 def test_ranges_convert_to_points_on_the_wall():
