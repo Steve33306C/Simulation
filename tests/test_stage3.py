@@ -118,3 +118,22 @@ def test_identical_trials_are_run_only_once():
     planned = [d for job in plan_jobs(entries, done=lambda *_: False) for d, _, _ in job.runs]
     assert len(set(planned)) * 10 == len(planned)          # each configuration once for each of 10 plots
     assert len(set(planned)) < len(entries)
+
+
+def fake(bias, within):
+    return {"headline_vs_tape": {"bias_mm": bias, "within_5pct": within}}
+
+
+def test_tolerance_is_where_h1_stops_holding():
+    from experiments.report import tolerance
+    assert tolerance([(0, fake(0, 1.0)), (1, fake(0, 0.95)), (2, fake(0, 0.85))])[0] == pytest.approx(1.5)
+    assert tolerance([(0, fake(0, 1.0)), (10, fake(-10, 1.0))])[0] == pytest.approx(5)
+    assert tolerance([(50, fake(0, 1.0)), (10, fake(0, 0.8))])[0] == pytest.approx(30)        # falling values
+    assert tolerance([(0, fake(0, 0.5)), (1, fake(0, 1.0))])[0] is None
+    assert "up to 1" in tolerance([(0, fake(0, 1.0)), (1, fake(0, 0.9))])[1]
+
+
+def test_report_uses_the_fixed_pass_marks():
+    from experiments import report
+    assert (report.MAX_BIAS_MM, report.MIN_WITHIN, report.MIN_SEEN, report.MAX_HOURS) == (5.0, 0.90, 0.95, 2.5)
+    assert report.CFG["metrics.h1_tolerance"] == 0.05 and report.CFG["pipeline.min_arc_deg"] == 240

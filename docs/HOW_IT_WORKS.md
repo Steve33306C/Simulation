@@ -172,6 +172,37 @@ all field data. This brings the range error at 3 m from about 7 mm down to about
 - The rule "a range offset D changes DBH by -2D" holds for a fixed pose and zones facing the bark. A zone meeting the
   bark at an angle moves it by only D cos(angle). The test checks -2D x mean cosine to 0.5 mm, and -2D to 20%.
 
+### D16. The pipeline is frozen for the experiments
+- Tag `pipeline-v1` marks the measuring pipeline used in all experiments. Its settings have not changed since.
+- Later commits only made the same calculations faster. Results on two test walks agree to better than a billionth of a
+  metre. Any future change of settings must be listed with its reason in `results/NOTES.md`, which is copied into
+  `results/SUMMARY.md`.
+
+### D17. Zones that look slightly wrong (`layers.pointing`)
+- **Decision (team, 28 Dec 2026):** each simulated sensor has a field of view up to 0.5% wider or narrower than nominal, and
+  each zone points about 0.05 degrees off in a fixed random direction (both assumed). At 2.9 m that is about 2.5 mm.
+- Only the simulator knows this. The pipeline keeps using the nominal directions, as the real app would.
+- Calibration on the bench uses the same imperfect sensor, so its result includes the effect.
+- Off by default; used in E6 and E9.
+
+### D18. Sudden position jumps (`layers.pose_jumps`)
+- **Decision (team, 28 Dec 2026):** AR tracking sometimes recognises a place and corrects itself with a jump. The simulation
+  adds jumps of 5-10 cm in a random 3D direction, on average every 45 s (all assumed). A jump stays until the end.
+- Off by default; used in E9.
+
+### D19. How the experiments are run
+- 10 plots with 10 walks each. A walk has its own random sensor, calibration, noise and pose errors. Walks through the same
+  plot share the trees, so confidence intervals resample whole plots.
+- Equal configurations are simulated once and shared, for example the default case of E4, E6 and E8.
+- Each error layer has its own random numbers, so switching one off leaves the others the same. Differences between
+  configurations are then due to the change and not to luck.
+- **E3** walks both sides of every row at a set distance, because in the default walk the lane centre fixes the distance.
+- **E5** compares the default 5 lanes with one side only, both sides (8 passes) and a full circle of 1.5 m around each tree.
+- **E6** adds known range errors twice: in a normal walk, and with a perfect pose and no alignment. Alignment can hide part of
+  a range offset by shifting the path, so the second set shows the plain effect.
+- **E9** uses the same plots, walks and random numbers as E8, so the two can be compared directly.
+- A tolerance (H2) is read off between the last setting that meets H1 and the first that does not.
+
 ## Known limitations
 - **Clean trunk edges (R7, deferred):** there are no distant trunks or canopy behind the trees, so trunk edges are
   often seen against empty space. Mixed edge zones are therefore cleaner than in a real forest, and results at
@@ -179,15 +210,20 @@ all field data. This brings the range error at 3 m from about 7 mm down to about
 - **Heading drift** of ARCore is a guess based on a raw gyro. Camera tracking would likely do better.
 - **Noise mode:** the firmware runs in ultra-low-power mode, but the datasheet noise appears to be for regular mode.
 - **Signal strength** does not fall with range in the simulation. A real signal does, so far zones may be rejected.
-- **Zone directions are perfect.** A real lens has distortion, so each zone points slightly off its nominal direction.
-- Position jumps from AR tracking are not simulated.
+- **Zone directions are perfect by default.** A real lens has distortion. E6 and E9 test random pointing errors, but not a
+  smooth distortion pattern.
+- **Position jumps** from AR tracking are only simulated in E9, with assumed size and rate.
+- **Same kind of model on both sides:** the alignment step describes trunks and drift much like the simulator does. E9 tests
+  errors outside that description, but only those we thought of.
 - Flat ground, no undergrowth and no rain or wet bark.
 
 ## Hardware test list
 In order of importance. The full list of assumed values is at the end of `PARAMETERS.md`.
 1. **ARCore heading drift** while walking and sweeping: `pose.gyro_bias_std_deg_s`, `pose.gyro_scale_max`.
-2. ARCore position drift and jitter under canopy, including sudden jumps: `pose.drift_frac`, `pose.jitter_pos_m`.
+2. ARCore position drift and jitter under canopy, including sudden jumps: `pose.drift_frac`, `pose.jitter_pos_m`,
+   `pose.jump_size_m`, `pose.jump_interval_s`.
 3. Range noise in ultra-low-power mode at 6 ms, compared with regular mode: `sensor.noise_short_m`, `sensor.noise_long_frac`.
 4. Signal strength against range and incidence angle, to set `pipeline.min_signal`.
-5. True pointing direction of each zone, for example by scanning a flat wall with marked targets.
+5. True pointing direction of each zone, for example by scanning a flat wall with marked targets:
+   `sensor.fov_scale_max`, `sensor.pointing_std_deg`.
 6. How the chip reports a zone that covers two surfaces: `sensor.range_rule`, `sensor.first_peak_min_weight`.

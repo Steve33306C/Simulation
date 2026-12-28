@@ -8,7 +8,7 @@ KIE3012 Integrated Design Project, Universiti Malaya.
 | --- | --- |
 | 1. Config, plot, walk, sensor, ray cache, pose error (refined 26 Dec) | Done, tests pass |
 | 2. Calibration, measuring pipeline, E0 verification | Done, E0 passes |
-| 3. Experiments E1-E8, figures, summary | Next |
+| 3. Experiments E1-E9, figures, summary | Running |
 | 4. 3D viewer | Not started |
 
 There are no final accuracy results yet. Development trials look promising, but the pass marks are only judged by the
@@ -17,7 +17,7 @@ experiments in stage 3.
 ## Known limitations
 - No distant trunks or canopy behind the trees yet, so mixed zones at trunk edges are cleaner than in a real forest.
   A background layer is planned for a later version.
-- ARCore heading drift is a guess and is the first thing to measure on hardware.
+- Results depend on assumed values. ARCore heading drift is a guess and is the first thing to measure on hardware.
 - The full list and the hardware test list are in `docs/HOW_IT_WORKS.md`.
 
 ## Install (Windows, Python 3.11)
@@ -34,6 +34,16 @@ py -3.11 -m venv .venv
 .venv\Scripts\python -m forestsim.config                # regenerate docs/PARAMETERS.md
 ```
 Ray-cast results are kept in `cache/` (about 100 MB per plot). It is safe to delete.
+
+## Experiments (stage 3)
+```
+.venv\Scripts\python -m experiments.run_experiment E8 E9    # or: all. Add --workers N to set the number of processes
+.venv\Scripts\python -m experiments.report                  # writes results/SUMMARY.md and results/figures/
+```
+- All experiments together take many hours. Finished trials are kept in `cache/trials`, so a stopped run continues where
+  it was. Delete that folder if you change the code, because it only notices changed settings.
+- Each process needs about 1 GB of free memory, and up to 2 GB for E5.
+- Settings are in `configs/experiments/`. Per-tree results are in `results/<id>/trees.csv`.
 
 ## 3D viewer for stage 1
 A debug tool that opens a window on the laptop. It uses ground truth, so it is not part of the measuring pipeline.
