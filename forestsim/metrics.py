@@ -77,13 +77,15 @@ def summarise(cfg, rows):
         for name in TRUTHS:
             true = np.array([r["true_" + name] for r in found])
             err = np.array([r[key] for r in found]) - true
-            means = []
+            good, means, shares = abs(err / true) <= cfg["metrics.h1_tolerance"], [], []
             for _ in range(cfg["metrics.bootstrap_samples"] if len(set(plots)) > 1 else 0):
                 pick = rng.choice(np.unique(plots), len(set(plots)))
                 means.append(np.concatenate([err[plots == p] for p in pick]).mean())
+                shares.append(np.concatenate([good[plots == p] for p in pick]).mean())
             out[f"{est}_vs_{name}"] = {
                 "bias_mm": 1e3 * err.mean(), "rmse_mm": 1e3 * np.sqrt((err ** 2).mean()),
-                "median_abs_mm": 1e3 * np.median(abs(err)), "within_5pct": float((abs(err / true) <= cfg["metrics.h1_tolerance"]).mean()),
+                "median_abs_mm": 1e3 * np.median(abs(err)), "within_5pct": float(good.mean()),
+                "within_5pct_ci": [float(v) for v in np.quantile(shares, [0.025, 0.975])] if shares else None,
                 "bias_ci_mm": [1e3 * float(v) for v in np.quantile(means, [0.025, 0.975])] if means else None}
     return out
 
