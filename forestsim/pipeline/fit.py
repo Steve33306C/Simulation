@@ -33,17 +33,18 @@ def robust_circle(cfg, xy):
     """Estimator A: Taubin start, then reweighted geometric fit. Returns ``(centre, radius, spread)``."""
     centre, radius = taubin_circle(xy)
     floor, spread = cfg["pipeline.spread_floor_m"], np.inf
+    x, y = xy.T.copy()
     for _ in range(cfg["pipeline.fit_iterations"]):
         if not np.isfinite(radius):
             break
-        d = xy - centre
-        r = np.maximum(np.hypot(*d.T), 1e-9)
+        dx, dy = x - centre[0], y - centre[1]
+        r = np.maximum(np.sqrt(dx * dx + dy * dy), 1e-9)
         res = r - radius
         spread = spread_of(res, floor)
         w = tukey(res, spread, cfg["pipeline.tukey_cut"])
-        jac = np.column_stack([d / r[:, None], np.ones(len(r))])
-        weighted = jac * w[:, None]
-        step = np.linalg.pinv(weighted.T @ jac, hermitian=True) @ (weighted.T @ res)
+        jac = np.stack([dx / r, dy / r, np.ones(len(r))])
+        weighted = jac * w
+        step = np.linalg.pinv(weighted @ jac.T, hermitian=True) @ (weighted @ res)
         centre, radius = centre + step[:2], radius + step[2]
     return centre, float(radius), float(spread)
 

@@ -133,7 +133,7 @@ def solve_landmarks(cfg, path, prior_ata, seen, trees):
         val = np.stack([1 - w, (1 - w) * lever[:, c], w, w * lever[:, c], path.yaw[f] * lever[:, c], -np.ones(len(f))], 1) / sd
         np.add.at(ata, (idx[:, :, None], idx[:, None, :]), val[:, :, None] * val[:, None, :])
         np.add.at(atb, idx, -val * obs[:, c:c + 1] / sd)
-    x = solve_positive(ata, atb)
+    x = solve_positive(ata, atb, u - 1)
     return x[:u], x[u:].reshape(-1, 2)
 
 
@@ -186,9 +186,21 @@ def normal_equations(val, res, node, tree, u, size, trees):
     return ata, rhs
 
 
-def solve_positive(ata, rhs):
-    """Solve a symmetric positive definite system."""
-    return linalg.cho_solve(linalg.cho_factor(ata, check_finite=False), rhs, check_finite=False)
+def solve_positive(ata, rhs, n):
+    """Solve a symmetric positive definite system whose first ``n`` unknowns are the walk's nodes.
+
+    Each node is tied only to the next two, so that part is a narrow band; the few other unknowns
+    (gyro scale and trunks) are eliminated from it exactly. Much faster than a dense solution.
+    """
+    band = 8                                # three values per node, up to two nodes away
+    ab = np.zeros((band + 1, n))
+    for k in range(band + 1):
+        ab[band - k, k:] = np.diagonal(ata[:n, :n], k)
+    side = ata[:n, n:]
+    y = linalg.solveh_banded(ab, np.column_stack([side, rhs[:n]]), check_finite=False)
+    rest = linalg.cho_factor(ata[n:, n:] - side.T @ y[:, :-1], check_finite=False)
+    x = linalg.cho_solve(rest, rhs[n:] - side.T @ y[:, -1], check_finite=False)
+    return np.concatenate([y[:, -1] - y[:, :-1] @ x, x])
 
 
 def fine_align(cfg, path, state, centres, radii, pts, f, dist):
@@ -261,7 +273,7 @@ def fine_align(cfg, path, state, centres, radii, pts, f, dist):
         weight = 1 / (sd_model * np.where(np.arange(size) >= 5, model[:, 4:5], 1)) ** 2
         ata[np.arange(u, len(ata)), np.arange(u, len(ata))] += weight.ravel() + 1e-3
         rhs[u:] -= (weight * model).ravel()
-        x = solve_positive(ata, rhs)
+        x = solve_positive(ata, rhs, u - 1)
         state, model = state + x[:u], model + x[u:].reshape(-1, size)
     return state
 
