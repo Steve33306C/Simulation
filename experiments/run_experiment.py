@@ -108,6 +108,13 @@ def _start_worker():
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
 
 
+def _stay_awake():
+    """Stop Windows from sleeping while this program runs; the screen may still turn off."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
+
+
 def run_job(job):
     """Simulate and measure every walk of one job, then save the per-tree rows."""
     from forestsim.metrics import per_tree
@@ -163,13 +170,14 @@ def collect(name):
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("experiments", nargs="+", help="E1 to E9, or all")
-    p.add_argument("--workers", type=int, default=4, help="parallel processes; each needs about 1 GB of memory")
+    p.add_argument("--workers", type=int, default=3, help="parallel processes; each needs about 1 GB of memory")
     a = p.parse_args()
     names = [n for n in ORDER if "all" in a.experiments or n in a.experiments]
     if not names or set(a.experiments) - set(ORDER) - {"all"}:
         p.error("experiments are E1 to E9, or all")
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[v] = "1"             # one core per process, so processes do not fight each other
+    _stay_awake()
     start = time.time()
     with ProcessPoolExecutor(a.workers, initializer=_start_worker, max_tasks_per_child=25) as pool:
         for name in names:
