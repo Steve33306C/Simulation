@@ -1,5 +1,6 @@
 # E2 Ablation: one error source at a time, all others off. Alignment is always on.
 id: E2
+seeds: 3            # walks per plot, so 30 per case; see results/NOTES.md
 overrides:
   layers.noise: false
   layers.fixed_pattern: false

@@ -71,7 +71,7 @@ def error_budget(res):
         ax.grid(axis="y", visible=False)
     a.set_yticks(y, [s["config"] for s in rows])
     save(fig, "1_error_budget", "Effect of each error source on its own (E2)",
-         "All other errors off, alignment on. 100 walks per bar; 10 for sources without randomness (none, mean range rule, thermal, sync).")
+         f"All other errors off, alignment on. {max(s['walks'] for s in rows)} walks per bar; 10 for sources without randomness (none, mean range rule, thermal, sync).")
 
 
 def by_distance(res, read_rows):
@@ -102,7 +102,7 @@ def by_distance(res, read_rows):
 
 
 def pose_sweeps(res):
-    from .report import sweep, tolerance
+    from .report import h2_limit, reference, sweep
     specs = (("pose.drift_frac", 100, "Position drift (% of distance walked)"), ("pose.jitter_pos_m", 1e3, "Position jitter (mm)"),
              ("pose.gyro_bias_std_deg_s", 1, "Gyro bias (deg/s)"))
     fig, ax = plt.subplots(2, 3, figsize=(13, 7.4), sharey="row")
@@ -112,11 +112,11 @@ def pose_sweeps(res):
             x = [p[0] for p in pts]
             ax[0, j].plot(x, [100 * tape(s, "within_5pct") for _, s in pts], "o-", color=col, label=name)
             ax[1, j].plot(x, [tape(s, "bias_mm") for _, s in pts], "o-", color=col, label=name)
-            limit = tolerance(pts)[0]
+            limit = h2_limit(pts, reference(res["E4"], param, name))[0]
             if name == "alignment on" and limit is not None:
                 for a in ax[:, j]:
                     a.axvline(limit, color=MUTED, lw=1.2, ls=":")
-                ax[0, j].annotate(f"H1 fails\nbeyond {limit:.2g}", (limit, 12), xytext=(4, 0), textcoords="offset points", fontsize=8.5)
+                ax[0, j].annotate(f"H2 limit\n{limit:.3g}", (limit, 12), xytext=(4, 0), textcoords="offset points", fontsize=8.5)
         within_axis(ax[0, j], ("Trees within ±5% of the true DBH", "", "")[j])
         bias_axis(ax[1, j], ("Mean DBH error", "", "")[j])
         ax[1, j].set_xlabel(label)

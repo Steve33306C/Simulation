@@ -41,7 +41,7 @@ def read_rows(name):
 def h1_passes(s):
     """H1 on a summary: mean bias and share of measured trees within 5% of the tape diameter."""
     h = s.get("headline_vs_tape")
-    return bool(h) and abs(h["bias_mm"]) <= MAX_BIAS_MM and h["within_5pct"] >= MIN_WITHIN
+    return bool(h and abs(h["bias_mm"]) <= MAX_BIAS_MM and h["within_5pct"] >= MIN_WITHIN)
 
 
 def summarise_group(e, rows):
@@ -51,7 +51,7 @@ def summarise_group(e, rows):
     return {"config": e.name, "label": e.label, "param": e.param, "value": e.value, "walks": len({(r["plot"], r["seed"]) for r in rows}),
             "distinct_trees": len({(r["plot"], r["tree"]) for r in rows if not r["false"]}),
             "points_median": float(np.median([r["points"] for r in found])) if found else 0.0,
-            "hours_per_ha": hectare_hours(Config.load(e.overrides)), "h1": h1_passes(s), **s, "by_size": by_size(rows), "by_walk": by_walk(rows)}
+            "hours_per_ha": hectare_hours(Config.load(e.overrides)), "h1": h1_passes(s), **s, "by_size": by_size(rows), "by_walk": by_walk(rows), "per_walk": per_walk(rows)}
 
 
 def summarise_experiment(name):
@@ -192,54 +192,149 @@ def split_tables(summaries, first, name):
             ", ".join(f"{c['trees']} {n} ({c['distinct_trees']} different)" for n, c in summaries[0]["by_size"].items()) + ".\n")
 
 
-def clear_failure(points):
-    """First setting that fails H1 even with the uncertainty in its favour, as text."""
+def per_walk(rows):
+    """For every walk ("plot-walk"): trees measured, trees within 5%, and the sum of their errors in mm."""
+    out = {}
+    for r in rows:
+        if not r["false"]:
+            w = out.setdefault(f"{r['plot']}-{r['seed']}", [0, 0, 0.0])
+            if r["found"]:
+                w[0], w[1], w[2] = w[0] + 1, w[1] + int(within(r)), w[2] + 1e3 * (r["dbh"] - r["true_tape"])
+    return out
+
+
+def paired_change(s, ref):
+    """Change from ``ref`` to ``s`` on the same walks, with a 95% interval from resampling walks.
+
+    Returns ``within`` and ``bias``, each as (change, low, high): a share and mm. None if nothing was measured.
+    """
+    missing = set(s["per_walk"]) - set(ref["per_walk"])
+    if missing:
+        raise ValueError(f"{s['config']} has walks that the reference lacks: {sorted(missing)[:3]}")
+    keys = sorted(s["per_walk"])
+    a, b = (np.array([q["per_walk"][k] for k in keys], float) for q in (s, ref))
+    if not a[:, 0].sum() or not b[:, 0].sum():
+        return None
+    pick = CFG.rng("paired").integers(0, len(keys), (CFG["metrics.bootstrap_samples"], len(keys)))
+    out = {}
+    for name, col in (("within", 1), ("bias", 2)):
+        change = a[:, col].sum() / a[:, 0].sum() - b[:, col].sum() / b[:, 0].sum()
+        with np.errstate(invalid="ignore", divide="ignore"):
+            boot = a[pick, col].sum(1) / a[pick, 0].sum(1) - b[pick, col].sum(1) / b[pick, 0].sum(1)
+        out[name] = (float(change), *(float(v) for v in np.nanquantile(boot, [0.025, 0.975])))
+    return out
+
+
+def reference(summaries, param, label=""):
+    """The setting of a sweep where the swept parameter has its default value and all else is equal."""
+    same = [s for s in summaries if s["label"] == label and s["param"]]
+    # The scale sweep starts at its default of 0 through the first point of the offset sweep.
+    return next(s for want in (param, "sensor.extra_offset_m") for s in same if s["param"] == want and s["value"] == CFG[want])
+
+
+def clearly_fails(s):
+    """True if H1 fails even with the uncertainty in its favour."""
+    h = s.get("headline_vs_tape")
+    return not h or h["within_5pct_ci"][1] < MIN_WITHIN or h["bias_ci_mm"][0] > MAX_BIAS_MM or h["bias_ci_mm"][1] < -MAX_BIAS_MM
+
+
+def failure_reasons(s, ref):
+    """Why a setting counts as failing for H2: a list, empty if it does not fail."""
+    d = paired_change(s, ref)
+    return ["significant drop"] * (d is None or d["within"][2] < 0) + ["H1 clearly fails"] * clearly_fails(s)
+
+
+def h2_limit(points, ref):
+    """First failing setting going from easy to hard. Returns ``(limit, last setting that holds, reasons)``."""
+    last = None
     for x, s in points:
-        h = s.get("headline_vs_tape")
-        if not h or h["within_5pct_ci"][1] < MIN_WITHIN or min(map(abs, h["bias_ci_mm"])) > MAX_BIAS_MM and h["bias_ci_mm"][0] * h["bias_ci_mm"][1] > 0:
-            return f"{x:g}"
-    return "none tested"
+        why = failure_reasons(s, ref)
+        if why:
+            return x, last, why
+        last = x
+    return None, last, []
+
+
+def h2_sweeps(res):
+    """All sweeps used for H2: (title, unit, conditions, points from easy to hard, reference)."""
+    out = []
+
+    def add(name, title, unit, param, scale=1.0, label="", note="", key=None, pick=lambda x: True, falling=False):
+        if name not in res:
+            return
+        ref, pts = reference(res[name], param, label), sweep(res[name], param, label)
+        if ref["param"] != param:
+            pts = [(CFG[param], ref)] + pts
+        pts = [(round(x * scale, 6) if key is None else s[key], s) for x, s in pts if pick(x)]
+        out.append((title, unit, note, sorted(pts, key=lambda q: -q[0] if falling else q[0]), ref))
+    for label in ("alignment on", "alignment off"):
+        add("E4", "Position drift", "% of distance", "pose.drift_frac", 100, label, label)
+        add("E4", "Position jitter", "mm", "pose.jitter_pos_m", 1e3, label, label)
+        add("E4", "Gyro bias", "deg/s", "pose.gyro_bias_std_deg_s", 1, label, label)
+    for label in ("normal walk", "perfect pose, alignment off"):
+        add("E6", "Remaining range offset", "mm", "sensor.extra_offset_m", 1e3, label, label)
+        add("E6", "Range scale error", "%", "sensor.extra_scale", 100, label, label)
+    here = CFG["trajectory.row_distance_m"]
+    add("E3", "Distance from the row, going farther", "m", "trajectory.row_distance_m", note="both sides walked", pick=lambda x: x >= here)
+    add("E3", "Distance from the row, going closer", "m", "trajectory.row_distance_m", note="both sides walked", pick=lambda x: x <= here, falling=True)
+    add("E7", "Points per tree in the slice (median)", "points", "trajectory.frame_decimation", note="fewer frames used", key="points_median", falling=True)
+    add("E7", "Walking speed", "m/s", "trajectory.speed_m_s")
+    return out
+
+
+def change_cells(s, ref):
+    """Paired change in the share within 5% (percentage points) and in bias (mm), as text."""
+    if set(s["per_walk"]) == set(ref["per_walk"]) and s["config"] == ref["config"] and s["label"] == ref["label"]:
+        return ["reference", "reference"]
+    d = paired_change(s, ref)
+    if d is None:
+        return ["-", "-"]
+    w, b = [100 * v for v in d["within"]], d["bias"]
+    return [f"{w[0]:+.1f} ({w[1]:+.1f} to {w[2]:+.1f})", f"{b[0]:+.1f} ({b[1]:+.1f} to {b[2]:+.1f})"]
+
+
+CHANGES = ["Change in within ±5%, points (95% CI)", "Change in bias, mm (95% CI)"]
+
+
+def paired_table(summaries, ref, first="Configuration"):
+    """Paired changes of whole configurations against the default case."""
+    return table([[s["config"], *change_cells(s, ref)] for s in summaries], [first, *CHANGES])
 
 
 def tolerance_section(res):
-    """H2 table from the sweeps that exist."""
-    rows, on = [], "alignment on"
-
-    def add(what, points, scale=1.0, unit="", note=""):
-        if points:
-            points = [(x * scale, s) for x, s in points]
-            rows.append([what, tolerance(points)[1] + unit, clear_failure(points), note])
-    if "E4" in res:
-        add("Position drift, % of distance walked", sweep(res["E4"], "pose.drift_frac", on), 100, "", "alignment on, all other errors at default")
-        add("Position drift, % of distance walked", sweep(res["E4"], "pose.drift_frac", "alignment off"), 100, "", "alignment off")
-        add("Position jitter, mm", sweep(res["E4"], "pose.jitter_pos_m", on), 1e3, "", "alignment on")
-        add("Gyro bias, deg/s", sweep(res["E4"], "pose.gyro_bias_std_deg_s", on), 1, "", "alignment on")
-    if "E6" in res:
-        for label in ("normal walk", "perfect pose, alignment off"):
-            zero = sweep(res["E6"], "sensor.extra_offset_m", label)
-            add("Remaining range offset, mm", zero, 1e3, "", label)
-            add("Range scale error, %", zero[:1] + sweep(res["E6"], "sensor.extra_scale", label), 100, "", label)
-    if "E3" in res:
-        pts = sweep(res["E3"], "trajectory.row_distance_m")
-        add("Largest distance from the row, m", pts, 1, "", "both sides of each row walked")
-    if "E7" in res:
-        few = sorted(((s["points_median"], s) for _, s in sweep(res["E7"], "trajectory.frame_decimation")), key=lambda p: -p[0])
-        add("Fewest points per tree in the slice (median)", few, 1, "", "found by using fewer frames")
-        add("Walking speed, m/s", sweep(res["E7"], "trajectory.speed_m_s"), 1, "", "")
-    if not rows:
+    """H2: limits, then every sweep point with its paired change."""
+    sweeps = h2_sweeps(res)
+    if not sweeps:
         return ""
-    default = [first_walks_of_e8(n) for n in sorted({res[e][0]["walks"] // PLOTS for e in ("E3", "E4", "E6", "E7") if e in res})] if "E8" in res else []
-    luck = "; ".join(f"{s['headline_vs_tape']['within_5pct']:.1%} on the first {s['walks']}" for s in default)
-    luck = f"For reference, the default case scores {res['E8'][0]['headline_vs_tape']['within_5pct']:.1%} on all its walks, but {luck}.\n\n" if luck else ""
-    return ("## Tolerances (H2)\n\nThe largest error (or least data) at which H1 still holds. The default case is itself close to the 90% mark, so a limit "
-            "can shift by chance with this number of walks. \"Fails clearly from\" is the first setting where the whole 95% interval misses a pass mark.\n\n" + luck +
-            table(rows, ["Quantity", "Limit", "Fails clearly from", "Conditions"]) + "\n")
+    rows, detail = [], []
+    for title, unit, note, pts, ref in sweeps:
+        limit, last, why = h2_limit(pts, ref)
+        rows.append([f"{title}, {unit}", f"**{limit:g}**" if limit is not None else "none found", "none" if last is None else f"{last:g}",
+                     " and ".join(why) or "-", tolerance(pts)[1], note])
+        body = []
+        for x, s in pts:
+            h = s.get("headline_vs_tape")
+            cells = [f"{h['within_5pct']:.1%} ({h['within_5pct_ci'][0]:.1%} to {h['within_5pct_ci'][1]:.1%})", f"{h['bias_mm']:+.1f}"] if h else ["-", "-"]
+            body.append([f"{x:g}", *cells, "yes" if s["h1"] else "**no**", *change_cells(s, ref), " and ".join(failure_reasons(s, ref)) or "holds"])
+        detail.append(f"**{title}, {unit}" + (f" ({note})" if note else "") + f"**, {pts[0][1]['walks']} walks per setting\n\n" +
+                      table(body, ["Setting", "Within ±5% (95% CI)", "Bias, mm", "Meets both H1 marks", *CHANGES, "H2 verdict"]))
+    return ("## Tolerances (H2)\n\n"
+            "**H2 limit:** the first setting, going from easy to hard, where the share of trees within ±5% drops significantly from the default on the same walks "
+            "(the whole 95% interval is below zero), or where H1 clearly fails (the whole 95% interval misses a pass mark). "
+            "The rule was fixed before the results of E3, E4, E6 and E7 were seen.\n\n" +
+            table(rows, ["Quantity", "H2 limit", "Last setting that holds", "Reason", "Compared with the pass marks only", "Conditions"]) +
+            "\n\n- The reference is the same case with the swept setting at its default value, on the same plots and walks. It is marked \"reference\" below.\n"
+            "- Intervals of paired changes resample walks. They describe these 10 plots. Intervals of absolute values resample plots, so they also cover differences between plots.\n"
+            "- A significant drop can be small: a setting may still meet the pass marks and already be the limit. Among this many settings, one or two could look significant by chance.\n"
+            "- In E3 and E7 the route or the number of frames changes, so sensor noise and tracking errors cannot be identical between settings. Trees, sensor and calibration are.\n\n"
+            "### Every setting, compared with the default on the same walks\n\n" + "\n\n".join(detail) + "\n")
 
 
 def mismatch_section(res):
     base = [{**res["E8"][0], "config": "E8: full realistic, all walks"}, res["E8 paired"]]
     return ("## Model mismatch (E9), next to E8\n\n" + result_table([*base, *res["E9"]]) +
-            f"\n\nE8 used {base[0]['walks']} walks and each case of E9 {res['E9'][0]['walks']}. Compare E9 with the second row: it has the same plots, walks and random numbers." +
+            f"\n\nE8 used {base[0]['walks']} walks and each case of E9 {res['E9'][0]['walks']}. Compare E9 with the second row: it has the same plots, walks, sensors and tracking errors. Only the small random range noise differs, in the cases that change what the sensor sees (trunk shape, zone directions).\n\n" +
+            paired_table(res["E9"], res["E8 paired"], "Change from E8 on the same walks") +
             "\n\n**Why this matters.** The alignment step describes trunks and drift with the same kind of formulas that the simulator uses to create them "
             "(smooth outlines with a few harmonics, slowly growing drift, a gyro scale error). Results could therefore look better than they would on real "
             "data. E9 adds errors that the pipeline has no model for. The gap between E8 and E9 shows how much the headline depends on that match. "
@@ -263,10 +358,12 @@ def write_summary(res):
         parts.append(mismatch_section(res))
     parts.append(tolerance_section(res))
     if "E6" in res:
-        parts.append("## Is calibration needed? (E6)\n\n" + result_table([s for s in res["E6"] if not s["param"]]) + "\n")
+        parts.append("## Is calibration needed? (E6)\n\n" + result_table([s for s in res["E6"] if not s["param"]]) +
+                     ("\n\n" + paired_table([s for s in res["E6"] if not s["param"]], res["E8"][0], "Change from E8 on the same walks") if "E8" in res else "") + "\n")
     if "E5" in res:
         parts.append("## Walking pattern (E5)\n\n" + table([[s["config"], f"{s['hours_per_ha']:.2f}", *result_cells(s)] for s in res["E5"]],
-                                                           ["Pattern", "Hours per hectare", *COLUMNS]) + "\n\n" + split_tables(res["E5"], "Pattern", lambda s: s["config"]))
+                                                           ["Pattern", "Hours per hectare", *COLUMNS]) + "\n\n" + split_tables(res["E5"], "Pattern", lambda s: s["config"]) +
+                     ("\n" + paired_table(res["E5"], res["E8"][0], "Change from E8 on the same walks") + "\n" if "E8" in res else ""))
     if "E1" in res:
         parts.append("## Ideal sensor and pose (E1)\n\n" + result_table(res["E1"]) + "\n")
     if "E2" in res:

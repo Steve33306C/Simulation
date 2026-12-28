@@ -194,14 +194,17 @@ all field data. This brings the range error at 3 m from about 7 mm down to about
 - 10 plots, with 10 walks each in E8 and fewer in most others (see `results/NOTES.md`). A walk has its own random sensor, calibration, noise and pose errors. Walks through the same
   plot share the trees, so confidence intervals resample whole plots.
 - Equal configurations are simulated once and shared, for example the default case of E4, E6 and E8.
-- Each error layer has its own random numbers, so switching one off leaves the others the same. Differences between
-  configurations are then due to the change and not to luck.
+- Switching an error layer on or off, or changing its size, leaves the random numbers of the others the same. Differences
+  between configurations are then due to the change and not to luck. When the route or the number of frames changes (E3,
+  E5, E7), tracking errors and noise cannot be the same; the trees, sensor and calibration still are.
 - **E3** walks both sides of every row at a set distance, because in the default walk the lane centre fixes the distance.
 - **E5** compares the default 5 lanes with one side only, both sides (8 passes) and a full circle of 1.5 m around each tree.
 - **E6** adds known range errors twice: in a normal walk, and with a perfect pose and no alignment. Alignment can hide part of
   a range offset by shifting the path, so the second set shows the plain effect.
 - **E9** uses the same plots, walks and random numbers as E8, so the two can be compared directly.
-- A tolerance (H2) is read off between the last setting that meets H1 and the first that does not.
+- **H2 limit:** the first setting, from easy to hard, where the share within 5% drops significantly from the default on the
+  same walks, or where H1 clearly fails. "Significantly" means that the whole 95% interval of the change is below zero; the
+  interval comes from resampling walks in pairs.
 
 ## Known limitations
 - **Clean trunk edges (R7, deferred):** there are no distant trunks or canopy behind the trees, so trunk edges are

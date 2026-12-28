@@ -158,3 +158,59 @@ def test_report_uses_the_fixed_pass_marks():
     from experiments import report
     assert (report.MAX_BIAS_MM, report.MIN_WITHIN, report.MIN_SEEN, report.MAX_HOURS) == (5.0, 0.90, 0.95, 2.5)
     assert report.CFG["metrics.h1_tolerance"] == 0.05 and report.CFG["pipeline.min_arc_deg"] == 240
+
+
+def summary(good, found=20, err=0.0, name="x"):
+    """Stand-in summary from the number of good trees in each walk."""
+    n = len(good)
+    share, bias = sum(good) / (found * n), err
+    return {"config": name, "label": "", "per_walk": {f"0-{i}": [found, g, err * found] for i, g in enumerate(good)},
+            "headline_vs_tape": {"within_5pct": share, "bias_mm": bias, "within_5pct_ci": [share - 0.03, share + 0.03], "bias_ci_mm": [bias - 1, bias + 1]}}
+
+
+def test_paired_change_removes_differences_between_walks():
+    from experiments.report import paired_change
+    base = [10, 20, 14, 19, 12, 20, 16, 11] * 3             # walks differ a lot
+    d = paired_change(summary([g - 1 for g in base], err=2.0), summary(base))
+    assert d["within"] == pytest.approx((-0.05,) * 3) and d["bias"] == pytest.approx((2.0,) * 3)
+    mixed = paired_change(summary([g + (-1) ** i for i, g in enumerate(base)]), summary(base))["within"]
+    assert mixed[1] < 0 < mixed[2]
+    with pytest.raises(ValueError):
+        paired_change(summary(base), summary(base[:5]))
+
+
+def test_h2_limit_is_first_significant_drop_or_clear_failure():
+    from experiments.report import h2_limit
+    ref = summary([19] * 20)
+    assert h2_limit([(0, ref), (1, ref), (2, summary([18] * 20)), (3, summary([5] * 20))], ref) == (2, 1, ["significant drop"])
+    assert h2_limit([(0, ref), (1, summary([19] * 20, err=9.0))], ref) == (1, 0, ["H1 clearly fails"])
+    assert h2_limit([(0, ref), (1, summary([20] * 20))], ref) == (None, 1, [])
+    weak = summary([10] * 20)
+    assert h2_limit([(0, weak)], weak) == (0, None, ["H1 clearly fails"])
+
+
+def test_every_sweep_has_a_reference_that_differs_only_in_the_swept_setting():
+    from experiments.report import reference
+    for name in ("E3", "E4", "E6", "E7"):
+        entries = [vars(e) for e in expand(load_spec(ROOT / "configs" / "experiments" / f"{name}.yaml"))]
+        swept = [e for e in entries if e["param"]]
+        assert len({e["seeds"] for e in entries}) == 1          # same walks everywhere
+        for e in swept:
+            ref = reference(swept, e["param"], e["label"])
+            a, b = Config.load(e["overrides"]), Config.load(ref["overrides"])
+            differ = {f"{s}.{k}" for s in a.data for k in a.data[s] if a[f"{s}.{k}"] != b[f"{s}.{k}"]}
+            assert differ <= {e["param"]}, (name, e["name"], differ)
+
+
+def test_pose_errors_are_the_same_whichever_other_layers_are_on():
+    tj = make_trajectory(Config.load(), 0)
+
+    def error(*layers, **over):
+        cfg = Config.load({**OFF, **{f"layers.{k}": True for k in layers}, **{f"pose.{k}": v for k, v in over.items()}})
+        return estimate_pose(cfg, cfg.rng("p"), tj.t, tj.rot, tj.pos)[1] - tj.pos
+    drift, shake, jump = error("position_drift"), error("jitter"), error("pose_jumps")
+    assert np.allclose(error("position_drift", "jitter", "pose_jumps"), drift + shake + jump)
+    assert np.allclose(error("position_drift", drift_frac=0.02), 2 * drift)
+    assert np.allclose(error("jitter", jitter_pos_m=0.004), 2 * shake)
+    turn = error("heading_drift", "heading_turn_random")
+    assert np.allclose(error("heading_drift", "heading_turn_random", "pose_jumps"), turn + jump)

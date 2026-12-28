@@ -1,7 +1,7 @@
 # E4 Pose drift sweep: how much phone tracking error can the method tolerate?
 # Each sweep varies one parameter and keeps all others at their "realistic" defaults.
 id: E4
-seeds: 3            # walks per plot, so 30 per point; see results/NOTES.md
+seeds: 5            # walks per plot, so 50 per point; see results/NOTES.md
 overrides: {}
 compare:
   pipeline.registration: [true, false]
