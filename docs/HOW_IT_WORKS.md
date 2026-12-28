@@ -191,7 +191,7 @@ all field data. This brings the range error at 3 m from about 7 mm down to about
 - Off by default; used in E9.
 
 ### D19. How the experiments are run
-- 10 plots with 10 walks each. A walk has its own random sensor, calibration, noise and pose errors. Walks through the same
+- 10 plots, with 10 walks each in E8 and fewer in most others (see `results/NOTES.md`). A walk has its own random sensor, calibration, noise and pose errors. Walks through the same
   plot share the trees, so confidence intervals resample whole plots.
 - Equal configurations are simulated once and shared, for example the default case of E4, E6 and E8.
 - Each error layer has its own random numbers, so switching one off leaves the others the same. Differences between

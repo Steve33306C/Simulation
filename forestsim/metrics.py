@@ -70,6 +70,7 @@ def summarise(cfg, rows):
     out = {"trees": len(real), "detected": len(found) / len(real), "false": sum(r["false"] for r in rows),
            "arc_ok": float((arc >= cfg["pipeline.min_arc_deg"]).sum() / len(real))}
     plots = np.array([r.get("plot", 0) for r in found])
+    names, where = np.unique(plots, return_inverse=True)
     rng = cfg.rng("bootstrap")
     if not found:
         return out
@@ -78,10 +79,11 @@ def summarise(cfg, rows):
             true = np.array([r["true_" + name] for r in found])
             err = np.array([r[key] for r in found]) - true
             good, means, shares = abs(err / true) <= cfg["metrics.h1_tolerance"], [], []
-            for _ in range(cfg["metrics.bootstrap_samples"] if len(set(plots)) > 1 else 0):
-                pick = rng.choice(np.unique(plots), len(set(plots)))
-                means.append(np.concatenate([err[plots == p] for p in pick]).mean())
-                shares.append(np.concatenate([good[plots == p] for p in pick]).mean())
+            count, err_sum, good_sum = (np.bincount(where, v) for v in (np.ones(len(err)), err, good))
+            for _ in range(cfg["metrics.bootstrap_samples"] if len(names) > 1 else 0):
+                pick = rng.choice(len(names), len(names))
+                means.append(err_sum[pick].sum() / count[pick].sum())
+                shares.append(good_sum[pick].sum() / count[pick].sum())
             out[f"{est}_vs_{name}"] = {
                 "bias_mm": 1e3 * err.mean(), "rmse_mm": 1e3 * np.sqrt((err ** 2).mean()),
                 "median_abs_mm": 1e3 * np.median(abs(err)), "within_5pct": float(good.mean()),

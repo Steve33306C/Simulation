@@ -124,6 +124,27 @@ def fake(bias, within):
     return {"headline_vs_tape": {"bias_mm": bias, "within_5pct": within}}
 
 
+def test_finished_walks_are_reused_for_smaller_counts(tmp_path, monkeypatch):
+    from experiments import run_experiment as run
+    monkeypatch.setattr(run, "TRIALS", tmp_path)
+    for n in (5, 10):
+        run.trial_file("abc", 1, n).write_text("x")
+    assert run.find_trials("abc", 1, 3) == run.trial_file("abc", 1, 5)
+    assert run.find_trials("abc", 1, 7) == run.trial_file("abc", 1, 10)
+    assert run.find_trials("abc", 1, 11) is None and run.find_trials("abc", 10, 3) is None
+
+
+def test_size_classes_and_walk_spread():
+    from experiments.report import by_size, by_walk
+    def tree(seed, true, est):
+        return {"plot": 0, "seed": seed, "tree": 0, "false": False, "found": est is not None, "true_tape": true, "arc_deg": 300, "dbh": est}
+    rows = [tree(0, 0.2, 0.2), tree(0, 0.3, 0.3), tree(1, 0.2, 0.25), tree(1, 0.4, 0.4), tree(1, 0.2, None)]
+    size = by_size(rows)
+    assert [c["trees"] for c in size.values()] == [3, 1, 1]
+    assert size["under 27 cm"]["within_5pct"] == 0.5 and size["under 27 cm"]["detected"] == pytest.approx(2 / 3)
+    assert by_walk(rows) == {"reach_90": 0.5, "median": 0.75, "worst": 0.5}
+
+
 def test_tolerance_is_where_h1_stops_holding():
     from experiments.report import tolerance
     assert tolerance([(0, fake(0, 1.0)), (1, fake(0, 0.95)), (2, fake(0, 0.85))])[0] == pytest.approx(1.5)

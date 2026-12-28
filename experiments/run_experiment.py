@@ -18,7 +18,7 @@ import yaml
 from forestsim.config import ROOT, Config
 
 PLOTS, SEEDS = 10, 10
-ORDER = ("E8", "E9", "E4", "E6", "E5", "E3", "E2", "E1", "E7")      # never-cut experiments first (plan section 12)
+ORDER = ("E8", "E9", "E4", "E5", "E3", "E6", "E2", "E1", "E7")      # order agreed with the team
 TRIALS = ROOT / "cache" / "trials"
 FIELDS = ("plot", "seed", "tree", "found", "false", "true_tape_mm", "true_area_mm", "dbh_mm", "dbh_a_mm", "dbh_b_mm",
           "arc_deg", "points", "mean_range_m", "low_coverage")
@@ -59,7 +59,7 @@ def expand(spec):
     for block in [spec, *spec.get("blocks", [])]:
         inherit = block is not spec and block.get("inherit", True)
         base = {**(spec.get("overrides") or {} if inherit else {}), **(block.get("overrides") or {})}
-        seeds, label = block.get("seeds", SEEDS), block.get("label", "")
+        seeds, label = block.get("seeds", spec.get("seeds", SEEDS)), block.get("label", "")
         for name, over in (block.get("cases") or {}).items():
             out.append(Entry(name, {**base, **over}, seeds, label))
         compare = block.get("compare") or {}
@@ -77,15 +77,23 @@ def trial_file(digest, plot, seeds):
     return TRIALS / f"{digest}_p{plot}_n{seeds}.csv"
 
 
-def plan_jobs(entries, done=lambda d, p, n: trial_file(d, p, n).exists()):
+def find_trials(digest, plot, seeds):
+    """Finished file with at least this many walks, or None. A walk is the same however many are run."""
+    sizes = sorted(int(p.stem.rsplit("_n", 1)[1]) for p in TRIALS.glob(f"{digest}_p{plot}_n*.csv"))
+    return next((trial_file(digest, plot, n) for n in sizes if n >= seeds), None)
+
+
+def plan_jobs(entries, done=lambda d, p, n: find_trials(d, p, n) is not None):
     """Split all missing trials into jobs, running each distinct configuration once."""
     from forestsim.raycache import KEYS
     base = Config.load().digest([*KEYS, "layers.pointing"])
-    unique, jobs = {}, []
+    unique, jobs, shared = {}, [], {}
     for e in entries:
-        unique.setdefault((e.digest(), e.seeds), e)
-    shared = {}
-    for (digest, seeds), e in unique.items():
+        digest = e.digest()
+        if digest not in unique or unique[digest].seeds < e.seeds:
+            unique[digest] = e
+    for digest, e in unique.items():
+        seeds = e.seeds
         scan = Config.load(e.overrides).digest([*KEYS, "layers.pointing"])
         for plot in range(PLOTS):
             if done(digest, plot, seeds):
@@ -163,33 +171,42 @@ def collect(name):
         for e in entries:
             digest = e.digest()
             for plot in range(PLOTS):
-                with open(trial_file(digest, plot, e.seeds), newline="", encoding="utf-8") as g:
-                    w.writerows([e.name, e.label, e.param, e.value, *r] for r in list(csv.reader(g))[1:])
+                with open(find_trials(digest, plot, e.seeds), newline="", encoding="utf-8") as g:
+                    w.writerows([e.name, e.label, e.param, e.value, *r] for r in list(csv.reader(g))[1:]
+                                if int(r[FIELDS.index("seed")]) < e.seeds)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("experiments", nargs="+", help="E1 to E9, or all")
-    p.add_argument("--workers", type=int, default=3, help="parallel processes; each needs about 1 GB of memory")
+    p.add_argument("--workers", type=int, default=2, help="parallel processes; each needs about 1 GB of memory")
+    p.add_argument("--plan", action="store_true", help="only show how many walks are left")
     a = p.parse_args()
     names = [n for n in ORDER if "all" in a.experiments or n in a.experiments]
     if not names or set(a.experiments) - set(ORDER) - {"all"}:
         p.error("experiments are E1 to E9, or all")
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[v] = "1"             # one core per process, so processes do not fight each other
+    specs = {n: load_spec(ROOT / "configs" / "experiments" / f"{n}.yaml") for n in names}
+    if a.plan:
+        for n, spec in specs.items():
+            jobs = plan_jobs(expand(spec))
+            print(f"{n}: {len(expand(spec))} configurations, {sum(r[2] for j in jobs for r in j.runs)} walks left in {len(jobs)} jobs")
+        return
     _stay_awake()
     start = time.time()
-    with ProcessPoolExecutor(a.workers, initializer=_start_worker, max_tasks_per_child=25) as pool:
-        for name in names:
-            jobs = plan_jobs(expand(load_spec(ROOT / "configs" / "experiments" / f"{name}.yaml")))
-            total, count = sum(n for j in jobs for _, _, n in j.runs), 0
-            print(f"{name}: {total} walks to run in {len(jobs)} jobs", flush=True)
+    for name, spec in specs.items():
+        jobs = plan_jobs(expand(spec))
+        total, count = sum(n for j in jobs for _, _, n in j.runs), 0
+        workers = min(a.workers, spec.get("max_workers", a.workers))
+        print(f"{name}: {total} walks to run in {len(jobs)} jobs, {workers} at a time", flush=True)
+        with ProcessPoolExecutor(workers, initializer=_start_worker, max_tasks_per_child=25) as pool:
             for i, fut in enumerate(as_completed([pool.submit(run_job, j) for j in jobs]), 1):
                 count += fut.result()
-                if i % 10 == 0 or i == len(jobs):
-                    print(f"{name}: {count}/{total} walks, {(time.time() - start) / 60:.0f} min since start", flush=True)
-            collect(name)
-            print(f"{name}: done", flush=True)
+                if i % 5 == 0 or i == len(jobs):
+                    print(f"{name}: {count}/{total} walks, {(time.time() - start) / 3600:.1f} h since start", flush=True)
+        collect(name)
+        print(f"{name}: done", flush=True)
 
 
 if __name__ == "__main__":

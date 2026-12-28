@@ -1,5 +1,7 @@
 # E9 Model mismatch: E8 plus errors that the pipeline's own models do not describe.
+# 5 walks per plot (50 per case); results/NOTES.md explains the reduced counts.
 id: E9
+seeds: 5
 cases:
   random turning error: &a {layers.heading_turn_random: true}
   finer trunk shape: &b {trunk.harmonic_orders: [3, 4, 5, 7, 9, 11], trunk.harmonic_max: 0.015}

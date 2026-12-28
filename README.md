@@ -37,12 +37,12 @@ Ray-cast results are kept in `cache/` (about 100 MB per plot). It is safe to del
 
 ## Experiments (stage 3)
 ```
-.venv\Scripts\python -m experiments.run_experiment E8 E9    # or: all. Add --workers N to set the number of processes
+.venv\Scripts\python -m experiments.run_experiment E8 E9    # or: all. Add --workers N (default 2), or --plan to only count walks
 .venv\Scripts\python -m experiments.report                  # writes results/SUMMARY.md and results/figures/
 ```
 - All experiments together take many hours. Finished trials are kept in `cache/trials`, so a stopped run continues where
   it was. Delete that folder if you change the code, because it only notices changed settings.
-- Each process needs about 1 GB of free memory, and up to 2 GB for E5.
+- Each process needs about 1 GB of free memory. E5 needs up to 2 GB and always runs one at a time.
 - Settings are in `configs/experiments/`. Per-tree results are in `results/<id>/trees.csv`.
 
 ## 3D viewer for stage 1

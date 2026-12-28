@@ -1,5 +1,6 @@
 # E6 Calibration: is it needed, and how good must it be?
 id: E6
+seeds: 2            # walks per plot, so 20 per point; see results/NOTES.md
 cases:
   calibrated: {}
   uncalibrated: {calibration.enabled: false}

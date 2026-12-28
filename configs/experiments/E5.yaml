@@ -1,5 +1,7 @@
 # E5 Coverage: does the walking pattern see enough of each trunk?
 id: E5
+seeds: 3            # walks per plot, so 30 per pattern; see results/NOTES.md
+max_workers: 1      # the long walks around every tree need up to 2 GB of memory
 cases:
   5 lanes, sweeping both rows (default): {}
   one side only: {trajectory.pattern: one_side}

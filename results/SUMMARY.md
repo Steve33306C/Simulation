@@ -34,11 +34,28 @@ The pass marks are judged over all walks together. Taken one by one, 67% of walk
 
 **Changes to pass marks or truth definition:** none.
 
+**Fewer walks than planned (29 December 2026):** the plan asks for at least 100 walks per configuration. The laptop ran out of memory with 3 processes, and the full set would have taken 17 hours or more with 2. The team reduced the counts to finish in 6 to 8 hours:
+
+| Experiment | Walks per configuration |
+| --- | --- |
+| E8 | 100, as planned |
+| E9 | 50 |
+| E3, E4, E5 | 30 |
+| E6, E7 | 20 |
+| E2 | 100, as planned; 10 for cases without randomness |
+| E1 | 10, as planned, because it has no randomness |
+
+- This was decided after E8 was known. Of E9, 150 walks had been run, but their results had not been looked at. E9 uses the first 5 walks of each plot for every case, so the extra walks of its first two cases are not counted.
+- All configurations still use the same 10 plots, and walk 0, 1, 2... of a plot has the same random numbers everywhere. Differences between configurations are therefore more reliable than the single percentages.
+- With fewer walks the confidence intervals are wider, and limits in the H2 table are less exact.
+- E3 and E5 are also reported by tree size and by walk, because E8 showed that small trees and single walks vary most.
+
 **Why the arc target (H3) is missed:** the pipeline leaves out zones that hang over the edge of a trunk, because including them made trunks look too wide in development tests (+5.1 mm mean bias instead of +0.2 mm). Those edge zones are also what would show the last part of the outline, and small trunks lose the most. This was decided before the experiments and was not changed to pass H3.
 
 ## Conditions and limits
 
-- Unless a table says otherwise: 10 plots × 10 walks per configuration, every 3rd frame used, 4 × 4 sub-rays per zone, range rule `first_peak`.
+- Walks per configuration, spread over 10 plots: E8 100.
+- Every 3rd frame used, 4 × 4 sub-rays per zone, range rule `first_peak` unless a table says otherwise.
 - E1 and the cases of E2 without any randomness use one walk per plot, because repeated walks would be identical.
 - "Within ±5%" counts measured trees. Missed trees are shown under "Detected".
 - The simulation does not show real outdoor range on dark or wet bark, real ARCore drift under a canopy, or how people really scan. Undergrowth, branches and people in view are not simulated.

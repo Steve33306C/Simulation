@@ -75,13 +75,12 @@ def error_budget(res):
 
 
 def by_distance(res, read_rows):
-    from .report import sweep
+    from .report import SIZES, sweep
     pts = sweep(res["E3"], "trajectory.row_distance_m")
     rows = read_rows("E3")
     x = [p[0] for p in pts]
-    classes = ((0, 0.27, "under 27 cm"), (0.27, 0.33, "27 to 33 cm"), (0.33, 9, "over 33 cm"))
     fig, ax = plt.subplots(1, 3, figsize=(13, 4.4))
-    for (lo, hi, name), col in zip(classes, BLUES):
+    for (lo, hi, name), col in zip(SIZES, BLUES):
         good, seen, bias = [], [], []
         for _, s in pts:
             real = [r for r in rows[s["config"], s["label"]] if not r["false"] and lo <= r["true_tape"] < hi]
@@ -180,7 +179,7 @@ def data_amount(res):
     from .report import sweep
     fig, ax = plt.subplots(1, 2, figsize=(11, 4.6))
     for param, col, name in (("trajectory.frame_decimation", BLUE, "fewer frames used"), ("trajectory.speed_m_s", ORANGE, "faster walking")):
-        pts = sorted((s["points_median"], s) for _, s in sweep(res["E7"], param))
+        pts = sorted(((s["points_median"], s) for _, s in sweep(res["E7"], param)), key=lambda p: p[0])
         x = [p[0] for p in pts]
         ax[0].plot(x, [100 * tape(s, "within_5pct") for _, s in pts], "o-", color=col, label=name)
         ax[1].plot(x, [tape(s, "rmse_mm") for _, s in pts], "o-", color=col, label=name)
@@ -260,7 +259,7 @@ def plot_map(res):
 
 
 def mismatch(res):
-    rows = [{**res["E8"][0], "config": "E8: full realistic"}, *res["E9"]][::-1]
+    rows = [res["E8 paired"], *res["E9"]][::-1]
     y = np.arange(len(rows))
     fig, (a, b) = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     v = [100 * tape(s, "within_5pct") for s in rows]
