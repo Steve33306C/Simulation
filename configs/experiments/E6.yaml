@@ -1,0 +1,27 @@
+# E6 Calibration: is it needed, and how good must it be?
+id: E6
+cases:
+  calibrated: {}
+  uncalibrated: {calibration.enabled: false}
+  calibrated, zones misaligned: {layers.pointing: true}
+  uncalibrated, zones misaligned: {layers.pointing: true, calibration.enabled: false}
+blocks:
+  # Known remaining errors instead of a calibration, with all other errors on.
+  - label: normal walk
+    overrides: {calibration.enabled: false, layers.range_bias: false, layers.thermal: false}
+    sweeps: &residual
+      sensor.extra_offset_m: [0.0, 0.0025, 0.005, 0.0075, 0.01]
+      sensor.extra_scale: [0.0025, 0.005, 0.0075, 0.01]
+  # The same with a perfect pose and no alignment, to show how much of the error alignment absorbs.
+  - label: perfect pose, alignment off
+    overrides:
+      calibration.enabled: false
+      layers.range_bias: false
+      layers.thermal: false
+      layers.position_drift: false
+      layers.heading_drift: false
+      layers.jitter: false
+      layers.sync: false
+      layers.extrinsic: false
+      pipeline.registration: false
+    sweeps: *residual

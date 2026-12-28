@@ -1,0 +1,20 @@
+# E1 Ideal baseline: the method's floor. All sensor and pose errors off; only the trunk shapes are imperfect.
+# Without random errors every walk through a plot is identical, so one walk per plot is enough.
+id: E1
+seeds: 1
+overrides:
+  layers.noise: false
+  layers.fixed_pattern: false
+  layers.range_bias: false
+  layers.thermal: false
+  layers.dropouts: false
+  layers.outliers: false
+  layers.position_drift: false
+  layers.heading_drift: false
+  layers.jitter: false
+  layers.sync: false
+  layers.extrinsic: false
+  calibration.enabled: false
+cases:
+  no errors: {}
+  no errors, alignment off: {pipeline.registration: false}

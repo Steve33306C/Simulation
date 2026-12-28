@@ -1,0 +1,5 @@
+# E7 Points per tree: how much data is needed? Fewer frames or faster walking gives fewer points.
+id: E7
+sweeps:
+  trajectory.speed_m_s: [0.2, 0.4, 0.6, 0.8, 1.0]
+  trajectory.frame_decimation: [2, 3, 6, 12, 24]

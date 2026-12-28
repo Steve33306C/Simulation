@@ -1,0 +1,4 @@
+# E8 Full realistic: every error on at its default, calibrated, alignment on. Decides H1, H3 and H4.
+id: E8
+cases:
+  full realistic: {}

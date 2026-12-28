@@ -22,11 +22,20 @@ class CleanScan:
     fraction: np.ndarray        # share of sub-rays that hit the reported surface
 
 
-def subray_directions(cfg):
-    """Sub-ray directions in the sensor frame, (zones, n*n, 3)."""
+def subray_directions(cfg, device=None):
+    """Sub-ray directions in the sensor frame, (zones, n*n, 3).
+
+    With a device and the pointing layer on, these are where that sensor's zones really look: its field
+    of view is slightly wider or narrower than nominal, and each zone is a little off its direction.
+    """
     n, nv, nh = cfg["sensor.subrays"], cfg["sensor.zones_v"], cfg["sensor.zones_h"]
-    d = grid_directions(cfg, n).reshape(nv, n, nh, n, 3)
-    return d.transpose(0, 2, 1, 3, 4).reshape(nv * nh, n * n, 3)
+    d = grid_directions(cfg, n).reshape(nv, n, nh, n, 3).transpose(0, 2, 1, 3, 4).reshape(nv * nh, n * n, 3)
+    if device is None or not cfg["layers.pointing"]:
+        return d
+    a = np.arctan(d[..., 0] / d[..., 2]) * (1 + device.fov_scale) + device.zone_tilt[:, None, 0]
+    b = np.arctan(d[..., 1] / d[..., 2]) * (1 + device.fov_scale) + device.zone_tilt[:, None, 1]
+    d = np.stack([np.tan(a), np.tan(b), np.ones_like(a)], -1)
+    return d / np.linalg.norm(d, axis=-1, keepdims=True)
 
 
 def combine_subrays(depth, cos_inc, hit_id, rule, gap, min_weight, max_range=np.inf):
@@ -98,6 +107,8 @@ class Device:
     zone_offset: np.ndarray
     offset: float
     scale: float
+    fov_scale: float = 0.0              # field of view is this share wider than nominal
+    zone_tilt: np.ndarray = None        # direction error of each zone (rad), (zones, 2)
 
 
 def bias_limit(cfg, r):
@@ -113,44 +124,62 @@ def draw_device(cfg, rng):
     # The error is a straight line in r, so it can only exceed the limit first at these ranges.
     r = np.array([cfg["sensor.bias_range_min_m"], cfg["sensor.bias_split_m"], cfg["sensor.bias_range_max_m"]])
     shrink = min(1.0, float((bias_limit(cfg, r) / np.maximum(abs(b + s * r), np.finfo(float).tiny)).min()))
-    return Device(fixed, float(b * shrink), float(s * shrink))
+    return Device(fixed, float(b * shrink), float(s * shrink), float(rng.uniform(-1, 1) * cfg["sensor.fov_scale_max"]),
+                  rng.normal(0, np.radians(cfg["sensor.pointing_std_deg"]), (zones, 2)))
 
 
 def measure(cfg, rng, device, scan):
     """Turn a clean scan into sensor output. Each error layer can be switched off.
 
-    Both returns get the same fixed errors and separate random noise.
+    Both returns get the same fixed errors and separate random noise. Every layer has its own random
+    stream, so switching one off leaves the others unchanged.
     """
     lo, hi = cfg["sensor.range_min_m"], cfg["sensor.range_max_m"]
+    noise_a, noise_b, outlier, drop_a, drop_b = rng.spawn(5)
+    shape, zones = scan.range.shape, scan.range.shape[1]
 
-    def with_errors(r):
+    def with_errors(r, at, stream):
         out = r.astype(np.float64)
         if cfg["layers.range_bias"]:
             out = out * (1 + device.scale) + device.offset
+        out = out * (1 + cfg["sensor.extra_scale"]) + cfg["sensor.extra_offset_m"]
         if cfg["layers.fixed_pattern"]:
-            out = out + device.zone_offset
+            out = out + device.zone_offset[at % zones]
         if cfg["layers.thermal"]:
             out = out + cfg["sensor.thermal_m_per_c"] * cfg["sensor.thermal_delta_c"]
         if cfg["layers.noise"]:
-            out = out + rng.normal(size=r.shape) * noise_std(cfg, r)
+            out = out + stream.standard_normal(len(r)) * noise_std(cfg, r)
         return out
 
-    def dropped(r, graze):
+    def kept(r, graze, stream):
         far = cfg["sensor.dropout_far_start"]
         p_far = np.clip((r / hi - far) / (1 - far), 0, 1)
-        return rng.random(r.shape) >= (1 - cfg["sensor.dropout_base"]) * (1 - p_far) * (1 - graze)
+        return stream.random(len(r)) < (1 - cfg["sensor.dropout_base"]) * (1 - p_far) * (1 - graze)
 
-    first, second = with_errors(scan.range), with_errors(scan.second_range)
-    valid = np.isfinite(scan.range) & (scan.range >= lo) & (scan.range <= hi)
+    # Only zones with a return need any work.
+    r = scan.range.ravel()
+    at = np.flatnonzero((r >= lo) & (r <= hi))
+    r = r[at]
+    first = with_errors(r, at, noise_a)
     if cfg["layers.outliers"]:
-        hit = rng.random(first.shape) < cfg["sensor.outlier_prob"]
-        first = np.where(hit, rng.uniform(lo, hi, first.shape), first)
-    valid_second = np.isfinite(second)
+        first = np.where(outlier.random(len(r)) < cfg["sensor.outlier_prob"], outlier.uniform(lo, hi, len(r)), first)
+    cos = scan.cos_inc.ravel()[at]
+    ok = np.ones(len(r), bool)
     if cfg["layers.dropouts"]:
-        inc = np.degrees(np.arccos(np.clip(scan.cos_inc, 0, 1)))
-        graze = np.clip((inc - cfg["sensor.grazing_deg"]) / (90 - cfg["sensor.grazing_deg"]), 0, 1)
-        valid &= ~dropped(scan.range, graze)
-        valid_second &= ~dropped(scan.second_range, 0.0)
-    valid_second &= valid
-    return SensorFrames(np.where(valid, first, np.nan), np.where(valid, scan.fraction * scan.cos_inc, 0.0),
-                        valid_second, np.where(valid_second, second, np.nan))
+        inc = np.degrees(np.arccos(np.clip(cos, 0, 1)))
+        ok = kept(r, np.clip((inc - cfg["sensor.grazing_deg"]) / (90 - cfg["sensor.grazing_deg"]), 0, 1), drop_a)
+    out = SensorFrames(np.full(shape, np.nan, np.float32), np.zeros(shape, np.float32), np.zeros(shape, bool),
+                       np.full(shape, np.nan, np.float32))
+    out.range.ravel()[at[ok]] = first[ok]
+    out.signal.ravel()[at[ok]] = (scan.fraction.ravel()[at] * cos)[ok]
+
+    at = at[ok]
+    r2 = scan.second_range.ravel()[at]
+    at, r2 = at[np.isfinite(r2)], r2[np.isfinite(r2)]
+    second = with_errors(r2, at, noise_b)
+    if cfg["layers.dropouts"]:
+        ok = kept(r2, 0.0, drop_b)
+        at, second = at[ok], second[ok]
+    out.has_second.ravel()[at] = True
+    out.second_range.ravel()[at] = second
+    return out

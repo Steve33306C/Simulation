@@ -40,9 +40,10 @@ def robust_circle(cfg, xy):
         r = np.maximum(np.hypot(*d.T), 1e-9)
         res = r - radius
         spread = spread_of(res, floor)
-        w = np.sqrt(tukey(res, spread, cfg["pipeline.tukey_cut"]))
+        w = tukey(res, spread, cfg["pipeline.tukey_cut"])
         jac = np.column_stack([d / r[:, None], np.ones(len(r))])
-        step = np.linalg.lstsq(jac * w[:, None], res * w, rcond=None)[0]
+        weighted = jac * w[:, None]
+        step = np.linalg.pinv(weighted.T @ jac, hermitian=True) @ (weighted.T @ res)
         centre, radius = centre + step[:2], radius + step[2]
     return centre, float(radius), float(spread)
 

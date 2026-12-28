@@ -33,25 +33,38 @@ def lane_positions(cfg):
     return np.concatenate([[-outer], (np.arange(rows - 1) + 0.5) * s, [(rows - 1) * s + outer]])
 
 
+def passes(cfg):
+    """Straight passes of the walk: list of (y, facing, sweep). Facing is +90 or -90 deg, or 0 for both rows."""
+    s, rows, d = cfg["plot.spacing_m"], cfg["plot.rows"], cfg["trajectory.row_distance_m"]
+    pattern, sweep = cfg["trajectory.pattern"], cfg["trajectory.outer_sweep_deg"]
+    if pattern == "lanes":
+        ys = lane_positions(cfg)
+        return [(ys[0], 90.0, sweep), *((y, 0.0, cfg["trajectory.inner_sweep_deg"]) for y in ys[1:-1]), (ys[-1], -90.0, sweep)]
+    if pattern == "row_sides":
+        return [p for r in range(rows) for p in ((r * s - d, 90.0, sweep), (r * s + d, -90.0, sweep))]
+    if pattern == "one_side":
+        return [(r * s - d, 90.0, sweep) for r in range(rows)]
+    raise ValueError(f"Unknown walking pattern {pattern}")
+
+
 def make_trajectory(cfg, index):
-    """Serpentine walk through all lanes, sweeping the device across both rows in the inner lanes."""
+    """Serpentine walk along all passes. In the default pattern the device sweeps across both rows."""
     T = "trajectory."
+    if cfg[T + "pattern"] == "loops":
+        return make_loops(cfg, index)
     rng = cfg.rng("trajectory", index)
-    ys = lane_positions(cfg)
     x0 = -cfg[T + "lane_margin_m"]
     x1 = (cfg["plot.trees_per_row"] - 1) * cfg["plot.spacing_m"] + cfg[T + "lane_margin_m"]
 
+    walk = passes(cfg)
     corners, legs = [], []          # legs: lane, walking heading, sideways offset, sweep amplitude (deg)
-    for i, y in enumerate(ys):
+    for i, (y, facing, sweep) in enumerate(walk):
         forward = i % 2 == 0
         corners += [(x0, y), (x1, y)] if forward else [(x1, y), (x0, y)]
         heading = 0.0 if forward else 180.0
-        if 0 < i < len(ys) - 1:
-            legs.append((i, heading, 0.0, cfg[T + "inner_sweep_deg"]))
-        else:
-            row_dir = 90.0 if i == 0 else -90.0
-            legs.append((i, heading, row_dir - heading, cfg[T + "outer_sweep_deg"]))
-        if i < len(ys) - 1:
+        side = 0.0 if facing == 0 else (facing - heading + 180) % 360 - 180
+        legs.append((i, heading, side, sweep))
+        if i < len(walk) - 1:
             legs.append((-1, 90.0, 0.0, 0.0))
     corners = np.array(corners, float)
     seg = np.linalg.norm(np.diff(corners, axis=0), axis=1)
@@ -70,6 +83,40 @@ def make_trajectory(cfg, index):
 
     xy = np.stack([np.interp(dist, cum, corners[:, 0]), np.interp(dist, cum, corners[:, 1])], -1)
     return _with_gait(cfg, t, xy, yaw, lanes[leg], ph[1:], float(cum[-1]))
+
+
+def make_loops(cfg, index):
+    """Walk a full circle around every tree in turn, always facing it (experiment E5).
+
+    Each circle starts and ends beside the tree, so the way to the next tree runs parallel to the row.
+    """
+    rng = cfg.rng("trajectory", index)
+    T, s, r = "trajectory.", cfg["plot.spacing_m"], cfg["trajectory.loop_radius_m"]
+    n, turn = cfg["plot.trees_per_row"], np.linspace(0, 2 * np.pi, 361) - np.pi / 2
+    pts, target = [], []
+    for row in range(cfg["plot.rows"]):
+        cols = range(n) if row % 2 == 0 else range(n - 1, -1, -1)
+        if row:                                 # walk around the end of the row, clear of its trunks
+            end = pts[-1][0] + (s / 2 if row % 2 else -s / 2)
+            for y in ((row - 1) * s - r, row * s - r):
+                pts.append((end, y))
+                target.append((end, y + s))
+        for col in cols:
+            c = np.array([col * s, row * s])
+            pts += [tuple(c + r * np.array([np.cos(a), np.sin(a)])) for a in turn]
+            target += [tuple(c)] * len(turn)
+    pts, target = np.array(pts), np.array(target)
+    cum = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    keep = np.concatenate([[True], np.diff(cum) > 1e-9])
+    pts, target, cum = pts[keep], target[keep], cum[keep]
+    rate = cfg["sensor.frame_rate_hz"]
+    t = np.arange(int(cum[-1] / cfg[T + "speed_m_s"] * rate)) / rate
+    dist = t * cfg[T + "speed_m_s"]
+    xy = np.stack([np.interp(dist, cum, pts[:, i]) for i in range(2)], -1)
+    aim = target[np.clip(np.searchsorted(cum, dist, side="right"), 0, len(cum) - 1)]
+    look = np.unwrap(np.arctan2(aim[:, 1] - xy[:, 1], aim[:, 0] - xy[:, 0]))
+    yaw = gaussian_filter1d(look, cfg[T + "turn_smooth_s"] * rate, mode="nearest")
+    return _with_gait(cfg, t, xy, yaw, np.zeros(len(t), int), rng.uniform(0, 2 * np.pi, 3), float(cum[-1]))
 
 
 def make_loop(cfg, index, centre, radius):

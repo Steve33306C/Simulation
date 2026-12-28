@@ -34,6 +34,9 @@ trunk:
   bark_corr_vertical_m: {value: 0.3, unit: m, source: assumed, note: "Correlation length of bark relief along the trunk"}
 
 trajectory:
+  pattern: {value: lanes, unit: "-", source: assumed, role: choice, note: "lanes | row_sides (both sides of each row) | one_side | loops (around each tree); E3 and E5"}
+  row_distance_m: {value: 2.9, unit: m, source: assumed, role: choice, note: "Distance from the row in patterns row_sides and one_side (E3)"}
+  loop_radius_m: {value: 1.5, unit: m, source: assumed, role: choice, note: "Distance from the tree in pattern loops (E5)"}
   speed_m_s: {value: 0.4, unit: m/s, source: assumed, role: choice, note: "Walking speed (plan 4.2)"}
   device_height_m: {value: 1.3, unit: m, source: assumed, role: choice, note: "Plan 4.2"}
   lane_margin_m: {value: 2.9, unit: m, source: assumed, role: choice, note: "Walk this far past the first and last tree"}
@@ -71,6 +74,10 @@ sensor:
   bias_split_m: {value: 1.0, unit: m, source: "datasheet:Table 27", note: "Short/long boundary of the accuracy limit"}
   bias_range_min_m: {value: 0.5, unit: m, source: assumed, role: choice, note: "Offset and scale together obey Table 27 from here"}
   bias_range_max_m: {value: 3.5, unit: m, source: assumed, role: choice, note: "Offset and scale together obey Table 27 up to here"}
+  extra_offset_m: {value: 0.0, unit: m, source: assumed, role: choice, note: "Known range offset added for the E6 sweep"}
+  extra_scale: {value: 0.0, unit: "-", source: assumed, role: choice, note: "Known range scale error added for the E6 sweep"}
+  fov_scale_max: {value: 0.005, unit: "-", source: assumed, note: "Pointing layer: field of view wider or narrower than nominal, one value per device, uniform within +/- this"}
+  pointing_std_deg: {value: 0.05, unit: deg, source: assumed, note: "Pointing layer: std of each zone's direction error, each axis, fixed per device"}
   thermal_m_per_c: {value: 0.0001, unit: m/degC, source: "datasheet:section 8.4.2", note: "Maximum offset drift"}
   thermal_delta_c: {value: 5.0, unit: degC, source: assumed, note: "Temperature above calibration temperature"}
   dropout_base: {value: 0.01, unit: "-", source: "datasheet:section 8.2", note: "Range limit is defined at 99% detection"}
@@ -85,6 +92,8 @@ layers:
   thermal: {value: true, unit: "-", source: assumed, role: choice, note: "Thermal offset"}
   dropouts: {value: true, unit: "-", source: assumed, role: choice, note: "Missing returns"}
   outliers: {value: true, unit: "-", source: assumed, role: choice, note: "Random returns"}
+  pointing: {value: false, unit: "-", source: assumed, role: choice, note: "Zones do not look exactly where the pipeline thinks; on in E9 and part of E6"}
+  pose_jumps: {value: false, unit: "-", source: assumed, role: choice, note: "Sudden position jumps of AR tracking; on in E9"}
   position_drift: {value: true, unit: "-", source: assumed, role: choice, note: "Random position drift"}
   heading_drift: {value: true, unit: "-", source: assumed, role: choice, note: "Heading drift: gyro scale factor, noise and bias"}
   heading_turn_random: {value: false, unit: "-", source: assumed, role: choice, note: "Pessimistic extra: random error for every degree turned; needs heading_drift"}
@@ -106,6 +115,8 @@ pose:
   sync_s: {value: 0.002, unit: s, source: assumed, note: "Pose is read this long after the lidar frame"}
   extrinsic_pos_m: {value: 0.002, unit: m, source: assumed, note: "Size of fixed mounting offset, random direction"}
   extrinsic_rot_deg: {value: 0.3, unit: deg, source: assumed, note: "Size of fixed mounting tilt, random axis"}
+  jump_size_m: {value: [0.05, 0.10], unit: m, source: assumed, note: "Pose jumps: smallest and largest size, random direction"}
+  jump_interval_s: {value: 45.0, unit: s, source: assumed, note: "Pose jumps: average time between jumps"}
 
 calibration:
   enabled: {value: true, unit: "-", source: assumed, role: choice, note: "Apply the bench calibration to field data"}

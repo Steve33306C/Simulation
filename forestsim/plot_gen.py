@@ -6,6 +6,9 @@ from scipy.spatial import ConvexHull
 from scipy.stats import truncnorm
 
 
+STANDARD_ORDERS = (3, 4, 5)             # harmonics of the standard trunk model (plan 4.1)
+
+
 @dataclass
 class Tree:
     """One trunk. All ``true_*`` values are ground truth for metrics only."""
@@ -65,8 +68,10 @@ def make_tree(cfg, rng, tree_id, x, y, nominal_dbh):
     th = np.arange(n) * 2 * np.pi / n
 
     shape = 1 + rng.uniform(0, cfg["trunk.out_of_round_max"]) * np.cos(2 * (th - rng.uniform(0, 2 * np.pi)))
+    extra = rng.spawn(1)[0]             # own random stream, so finer harmonics leave the rest of the plot unchanged
     for k in cfg["trunk.harmonic_orders"]:
-        shape = shape + rng.uniform(0, cfg["trunk.harmonic_max"]) * np.cos(k * (th - rng.uniform(0, 2 * np.pi)))
+        source = rng if k in STANDARD_ORDERS else extra
+        shape = shape + source.uniform(0, cfg["trunk.harmonic_max"]) * np.cos(k * (th - source.uniform(0, 2 * np.pi)))
     taper = rng.uniform(cfg["trunk.taper_min_per_m"], cfg["trunk.taper_max_per_m"])
     lean = np.tan(np.radians(rng.uniform(0, cfg["trunk.lean_max_deg"])))
     lean_dir = rng.uniform(0, 2 * np.pi)

@@ -1,0 +1,6 @@
+# E3 Distance sweep. Both sides of every row are walked at the given distance, facing the row.
+# This differs from the default walk, where the distance is fixed by the lane centre.
+id: E3
+overrides: {trajectory.pattern: row_sides}
+sweeps:
+  trajectory.row_distance_m: [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5]

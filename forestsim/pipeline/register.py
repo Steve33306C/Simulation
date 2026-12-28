@@ -12,7 +12,7 @@ scale error for the whole walk.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import linalg, sparse
+from scipy import linalg
 from scipy.spatial import cKDTree
 
 from .detect import trunk_candidates
@@ -133,7 +133,7 @@ def solve_landmarks(cfg, path, prior_ata, seen, trees):
         val = np.stack([1 - w, (1 - w) * lever[:, c], w, w * lever[:, c], path.yaw[f] * lever[:, c], -np.ones(len(f))], 1) / sd
         np.add.at(ata, (idx[:, :, None], idx[:, None, :]), val[:, :, None] * val[:, None, :])
         np.add.at(atb, idx, -val * obs[:, c:c + 1] / sd)
-    x = linalg.solve(ata, atb, assume_a="pos")
+    x = solve_positive(ata, atb)
     return x[:u], x[u:].reshape(-1, 2)
 
 
@@ -161,6 +161,36 @@ def coarse_align(cfg, path, seen):
     return state, centres, radii
 
 
+def harmonics(unit, highest):
+    """cos(k theta) and sin(k theta) for k = 2..highest, from unit vectors (cos theta, sin theta)."""
+    c, s = [unit[:, 0]], [unit[:, 1]]
+    for _ in range(highest - 1):
+        c.append(c[-1] * unit[:, 0] - s[-1] * unit[:, 1])
+        s.append(s[-1] * unit[:, 0] + c[-2] * unit[:, 1])
+    return np.stack(c[1:], -1), np.stack(s[1:], -1)
+
+
+def normal_equations(val, res, node, tree, u, size, trees):
+    """Sum J^T J and -J^T r. Rows with the same pair of nodes and the same tree fill the same block."""
+    ata, rhs = np.zeros((u + size * trees,) * 2), np.zeros(u + size * trees)
+    key = node * trees + tree
+    order = np.argsort(key, kind="stable")
+    val, res, key = val[order], res[order], key[order]
+    edges = np.concatenate([[0], np.flatnonzero(np.diff(key)) + 1, [len(key)]])
+    for a, b in zip(edges[:-1], edges[1:]):
+        k, t = divmod(int(key[a]), trees)
+        idx = np.concatenate([np.arange(3 * k, 3 * k + 6), [u - 1], np.arange(u + size * t, u + size * (t + 1))])
+        block = val[a:b]
+        ata[np.ix_(idx, idx)] += block.T @ block
+        rhs[idx] -= res[a:b] @ block
+    return ata, rhs
+
+
+def solve_positive(ata, rhs):
+    """Solve a symmetric positive definite system."""
+    return linalg.cho_solve(linalg.cho_factor(ata, check_finite=False), rhs, check_finite=False)
+
+
 def fine_align(cfg, path, state, centres, radii, pts, f, dist):
     """ICP over all trunks at once, comparing measured with predicted distance along each ray.
 
@@ -181,18 +211,21 @@ def fine_align(cfg, path, state, centres, radii, pts, f, dist):
     sd_model = np.concatenate([[np.inf] * 2, [np.tan(np.radians(cfg["pipeline.lean_prior_deg"]))] * 2,
                                [np.inf, cfg["pipeline.taper_prior"]], shape_prior(cfg)])
 
+    all_pts, all_f, all_dist, all_up = pts, f, dist, up
     for gate in cfg["pipeline.align_gates_m"]:
-        p = path.correct(state, pts[:, :2], f)
-        tree = cKDTree(model[:, :2]).query(p)[1]
-        m = model[tree]
-        eye = path.xy[f] + path.at(state, f)[0]
-        ray = p - eye
+        pts, f, dist, up = all_pts, all_f, all_dist, all_up
+        shift, angle = path.at(state, f)
+        ray = turn(pts[:, :2] - path.xy[f], angle)
+        eye = path.xy[f] + shift
+        tree = cKDTree(model[:, :2]).query(eye + ray)[1]
         flat = np.maximum(np.hypot(*ray.T), 1e-6)       # measured distance seen from above
         ray = ray / flat[:, None]
-        start = eye - m[:, :2] - m[:, 2:4] * up[:, None]
+        start = eye - model[tree, :2] - model[tree, 2:4] * up[:, None]
         miss = abs((start * perp(ray)).sum(1))          # how far the ray passes from the trunk's axis
         # Use only zones that lie fully on the trunk; a zone hanging over the edge makes it look wider.
-        whole = miss + zone_width(cfg, dist) / 2 < m[:, 4]
+        whole = miss + zone_width(cfg, dist) / 2 < model[tree, 4]
+        f, dist, up, tree, flat, ray, start, miss = (v[whole] for v in (f, dist, up, tree, flat, ray, start, miss))
+        m = model[tree]
 
         # Predict where the ray hits the outline. Working from the ray and not from the measured point
         # matters: range noise would otherwise pull opposite sides of the trunk together.
@@ -200,17 +233,17 @@ def fine_align(cfg, path, state, centres, radii, pts, f, dist):
         for _ in range(3):
             hit = -(start * ray).sum(1) - np.sqrt(np.maximum(rho ** 2 - miss ** 2, 0))
             q = start + ray * hit[:, None]
-            k_th = orders * np.arctan2(q[:, 1], q[:, 0])[:, None]
-            cos, sin, a, b = np.cos(k_th), np.sin(k_th), m[:, 6::2], m[:, 7::2]
+            out = q / np.maximum(np.hypot(*q.T), 1e-6)[:, None]
+            cos, sin = harmonics(out, orders[-1])
+            a, b = m[:, 6::2], m[:, 7::2]
             rho = m[:, 4] + m[:, 5] * up + (a * cos + b * sin).sum(1)
-        out = q / np.maximum(np.hypot(*q.T), 1e-6)[:, None]
         slope = ((b * cos - a * sin) * orders).sum(1)
         n = out - perp(out) * (slope / rho)[:, None]                # surface normal seen from above
         n = n / np.hypot(*n.T)[:, None]
         cos_inc = np.maximum(-(n * ray).sum(1), 0)
         res = cos_inc * (hit - flat) + footprint_shift(cfg, dist, cos_inc, m[:, 4])
         noise = np.hypot(cos_inc * noise_std(cfg, dist), np.sqrt(1 - np.minimum(cos_inc, 1) ** 2) * dist * pointing)
-        near = whole & (abs(res) < gate)
+        near = abs(res) < gate
         rel = res / noise
         sd = spread_of(rel[near], 1.0)
         w = np.where(near, tukey(rel, sd, cfg["pipeline.tukey_cut"]), 0)
@@ -222,17 +255,13 @@ def fine_align(cfg, path, state, centres, radii, pts, f, dist):
         pose = np.column_stack([n, swing])
         val = np.column_stack([pose * (1 - wn)[:, None], pose * wn[:, None], swing * path.yaw[f[use]], -n, -n * h[:, None], -np.ones(len(h)), -h,
                                -np.stack([cos[use], sin[use]], -1).reshape(len(h), -1)]) * root[:, None]
-        idx = np.column_stack([3 * k[:, None] + np.arange(6), np.full(len(k), u - 1), u + size * tr[:, None] + np.arange(size)])
-        jac = sparse.csr_matrix((val.ravel(), idx.ravel(), np.arange(0, val.size + 1, val.shape[1])),
-                                (len(val), u + model.size))
-        ata = (jac.T @ jac).toarray()
-        rhs = -(jac.T @ (res[use] * root))
+        ata, rhs = normal_equations(val, res[use] * root, k, tr, u, size, len(model))
         ata[:u, :u] += prior_ata
         rhs[:u] -= prior_ata @ state
         weight = 1 / (sd_model * np.where(np.arange(size) >= 5, model[:, 4:5], 1)) ** 2
         ata[np.arange(u, len(ata)), np.arange(u, len(ata))] += weight.ravel() + 1e-3
         rhs[u:] -= (weight * model).ravel()
-        x = linalg.solve(ata, rhs, assume_a="pos")
+        x = solve_positive(ata, rhs)
         state, model = state + x[:u], model + x[u:].reshape(-1, size)
     return state
 

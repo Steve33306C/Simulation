@@ -1,0 +1,9 @@
+# E5 Coverage: does the walking pattern see enough of each trunk?
+id: E5
+cases:
+  5 lanes, sweeping both rows (default): {}
+  one side only: {trajectory.pattern: one_side}
+  one side only, no sweep: {trajectory.pattern: one_side, trajectory.outer_sweep_deg: 0.0}
+  both sides, 8 passes: {trajectory.pattern: row_sides}
+  both sides, 8 passes, no sweep: {trajectory.pattern: row_sides, trajectory.outer_sweep_deg: 0.0}
+  loop around every tree: {trajectory.pattern: loops}

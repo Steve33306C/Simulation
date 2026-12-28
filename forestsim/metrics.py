@@ -1,7 +1,7 @@
 """Compare pipeline results with ground truth. The only analysis code that may use the truth."""
 import numpy as np
 
-from .trajectory import lane_positions
+from .trajectory import passes
 
 ESTIMATORS = {"headline": "dbh", "A": "dbh_a", "B": "dbh_b"}
 TRUTHS = {"tape": "true_dbh", "area": "true_area_dbh"}
@@ -89,9 +89,12 @@ def summarise(cfg, rows):
 
 
 def hectare_hours(cfg):
-    """Walking time for a square hectare using the same lanes, including the moves between lanes."""
-    s, side = cfg["plot.spacing_m"], 100.0
+    """Walking time for a square hectare with the same walking pattern, including moves between passes."""
+    T, s, side = "trajectory.", cfg["plot.spacing_m"], 100.0
     rows = round(side / s)
-    ys = lane_positions(cfg.override({"plot.rows": rows}))
-    lane = (rows - 1) * s + 2 * cfg["trajectory.lane_margin_m"]
-    return (len(ys) * lane + ys[-1] - ys[0]) / cfg["trajectory.speed_m_s"] / 3600
+    if cfg[T + "pattern"] == "loops":
+        length = rows * rows * 2 * np.pi * cfg[T + "loop_radius_m"] + (rows * rows - 1) * s
+    else:
+        ys = [p[0] for p in passes(cfg.override({"plot.rows": rows}))]
+        length = len(ys) * ((rows - 1) * s + 2 * cfg[T + "lane_margin_m"]) + np.abs(np.diff(ys)).sum()
+    return float(length / cfg[T + "speed_m_s"] / 3600)

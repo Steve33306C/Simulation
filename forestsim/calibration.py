@@ -6,7 +6,7 @@ import numpy as np
 from .geometry import grid_directions
 from .plot_gen import make_pipe
 from .raycache import cast_scan
-from .sensor import CleanScan, measure
+from .sensor import CleanScan, measure, subray_directions
 from .trajectory import Trajectory, look_rotation
 
 
@@ -32,11 +32,12 @@ def expected_ranges(cfg, distance, radius):
     return r.reshape(nv, n, nh, n).mean(axis=(1, 3)).ravel()
 
 
-def bench_scan(cfg, distance, radius):
+def bench_scan(cfg, distance, radius, device=None):
     """Clean scan of one pipe standing upright in front of a level sensor (one frame)."""
     h = cfg["calibration.pipe_length_m"]
     pose = Trajectory(np.zeros(1), look_rotation(np.zeros(1)), np.array([[0, 0, h / 2]]), np.zeros(1, int), 0.0)
-    return cast_scan(cfg, [make_pipe(radius, h, distance, 0.0, cfg["trunk.segments"])], pose, ground=False)[0]
+    return cast_scan(cfg, [make_pipe(radius, h, distance, 0.0, cfg["trunk.segments"])], pose, ground=False,
+                     directions=subray_directions(cfg, device))[0]
 
 
 def calibrate(cfg, rng, device):
@@ -49,7 +50,7 @@ def calibrate(cfg, rng, device):
     for diameter in cfg["calibration.pipe_diameters_m"]:
         for distance in cfg["calibration.distances_m"]:
             placed = distance + rng.normal(0, cfg["calibration.placement_std_m"])
-            one = bench_scan(cfg, placed, diameter / 2)
+            one = bench_scan(cfg, placed, diameter / 2, device)
             many = CleanScan(*(np.repeat(getattr(one, k), cfg["calibration.frames"], 0)
                                for k in ("range", "second_range", "cos_inc", "fraction")))
             got = measure(bench, rng, device, many)

@@ -28,11 +28,21 @@ def heading_error(cfg, rng, dt, yaw_change_deg, turned_deg, dist):
     P = "pose."
     steps = rng.uniform(-1, 1) * cfg[P + "gyro_scale_max"] * yaw_change_deg
     if cfg["layers.heading_turn_random"]:
-        steps = steps + rng.normal(size=len(dt)) * cfg[P + "yaw_drift_per_deg"] * np.sqrt(turned_deg)
+        steps = steps + rng.spawn(1)[0].normal(size=len(dt)) * cfg[P + "yaw_drift_per_deg"] * np.sqrt(turned_deg)
     steps = steps + rng.normal(size=len(dt)) * cfg[P + "gyro_arw_deg_sqrt_s"] * np.sqrt(dt)
     steps += gauss_markov(rng, dt, cfg[P + "gyro_bias_corr_s"], cfg[P + "gyro_bias_std_deg_s"])[:, 0] * dt
     steps += rng.choice([-1, 1]) * cfg[P + "yaw_drift_deg_per_m"] * dist
     return np.cumsum(steps)
+
+
+def jump_shift(cfg, rng, t):
+    """Shift (n, 3) from sudden jumps, as when AR tracking relocalises. A jump stays until the end."""
+    P, out = "pose.", np.zeros((len(t), 3))
+    when = t[0] + rng.exponential(cfg[P + "jump_interval_s"])
+    while when <= t[-1]:
+        out[t >= when] += _random_vector(rng, rng.uniform(*cfg[P + "jump_size_m"]))
+        when += rng.exponential(cfg[P + "jump_interval_s"])
+    return out
 
 
 def _random_vector(rng, length):
@@ -73,4 +83,6 @@ def estimate_pose(cfg, rng, t, rot, pos):
     if cfg["layers.jitter"]:
         est_pos = est_pos + rng.normal(0, cfg[P + "jitter_pos_m"], est_pos.shape)
         est_rot = est_rot * Rotation.from_rotvec(np.radians(rng.normal(0, cfg[P + "jitter_rot_deg"], est_pos.shape)))
+    if cfg["layers.pose_jumps"]:
+        est_pos = est_pos + jump_shift(cfg, rng.spawn(1)[0], t)
     return est_rot.as_matrix(), est_pos

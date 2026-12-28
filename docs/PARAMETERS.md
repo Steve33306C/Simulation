@@ -45,6 +45,9 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 
 | Name | Value | Unit | Source | Note |
 | --- | --- | --- | --- | --- |
+| pattern | lanes | - | assumed | lanes / row_sides (both sides of each row) / one_side / loops (around each tree); E3 and E5 |
+| row_distance_m | 2.9 | m | assumed | Distance from the row in patterns row_sides and one_side (E3) |
+| loop_radius_m | 1.5 | m | assumed | Distance from the tree in pattern loops (E5) |
 | speed_m_s | 0.4 | m/s | assumed | Walking speed (plan 4.2) |
 | device_height_m | 1.3 | m | assumed | Plan 4.2 |
 | lane_margin_m | 2.9 | m | assumed | Walk this far past the first and last tree |
@@ -85,6 +88,10 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | bias_split_m | 1.0 | m | datasheet:Table 27 | Short/long boundary of the accuracy limit |
 | bias_range_min_m | 0.5 | m | assumed | Offset and scale together obey Table 27 from here |
 | bias_range_max_m | 3.5 | m | assumed | Offset and scale together obey Table 27 up to here |
+| extra_offset_m | 0.0 | m | assumed | Known range offset added for the E6 sweep |
+| extra_scale | 0.0 | - | assumed | Known range scale error added for the E6 sweep |
+| fov_scale_max | 0.005 | - | assumed | Pointing layer: field of view wider or narrower than nominal, one value per device, uniform within +/- this |
+| pointing_std_deg | 0.05 | deg | assumed | Pointing layer: std of each zone's direction error, each axis, fixed per device |
 | thermal_m_per_c | 0.0001 | m/degC | datasheet:section 8.4.2 | Maximum offset drift |
 | thermal_delta_c | 5.0 | degC | assumed | Temperature above calibration temperature |
 | dropout_base | 0.01 | - | datasheet:section 8.2 | Range limit is defined at 99% detection |
@@ -102,6 +109,8 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | thermal | True | - | assumed | Thermal offset |
 | dropouts | True | - | assumed | Missing returns |
 | outliers | True | - | assumed | Random returns |
+| pointing | False | - | assumed | Zones do not look exactly where the pipeline thinks; on in E9 and part of E6 |
+| pose_jumps | False | - | assumed | Sudden position jumps of AR tracking; on in E9 |
 | position_drift | True | - | assumed | Random position drift |
 | heading_drift | True | - | assumed | Heading drift: gyro scale factor, noise and bias |
 | heading_turn_random | False | - | assumed | Pessimistic extra: random error for every degree turned; needs heading_drift |
@@ -126,6 +135,8 @@ Generated from `configs/default.yaml` by `python -m forestsim.config`. Do not ed
 | sync_s | 0.002 | s | assumed | Pose is read this long after the lidar frame |
 | extrinsic_pos_m | 0.002 | m | assumed | Size of fixed mounting offset, random direction |
 | extrinsic_rot_deg | 0.3 | deg | assumed | Size of fixed mounting tilt, random axis |
+| jump_size_m | [0.05, 0.1] | m | assumed | Pose jumps: smallest and largest size, random direction |
+| jump_interval_s | 45.0 | s | assumed | Pose jumps: average time between jumps |
 
 ## calibration
 
@@ -231,6 +242,8 @@ Assumed physical values. The most important tests are ranked in `HOW_IT_WORKS.md
 - `sensor.cluster_gap_m` = 0.05 m: Depth gap that separates two surfaces inside a zone
 - `sensor.first_peak_min_weight` = 0.25 -: Share of a zone needed to count as a peak or second return
 - `sensor.exposure_exponent` = 0.5 -: D5: noise scales with (ref/exposure)^this
+- `sensor.fov_scale_max` = 0.005 -: Pointing layer: field of view wider or narrower than nominal, one value per device, uniform within +/- this
+- `sensor.pointing_std_deg` = 0.05 deg: Pointing layer: std of each zone's direction error, each axis, fixed per device
 - `sensor.thermal_delta_c` = 5.0 degC: Temperature above calibration temperature
 - `sensor.dropout_far_start` = 0.8 -: Dropout starts to rise at this share of range_max_m
 - `sensor.grazing_deg` = 75.0 deg: Dropout starts to rise beyond this incidence angle
@@ -247,4 +260,6 @@ Assumed physical values. The most important tests are ranked in `HOW_IT_WORKS.md
 - `pose.sync_s` = 0.002 s: Pose is read this long after the lidar frame
 - `pose.extrinsic_pos_m` = 0.002 m: Size of fixed mounting offset, random direction
 - `pose.extrinsic_rot_deg` = 0.3 deg: Size of fixed mounting tilt, random axis
+- `pose.jump_size_m` = [0.05, 0.1] m: Pose jumps: smallest and largest size, random direction
+- `pose.jump_interval_s` = 45.0 s: Pose jumps: average time between jumps
 - `calibration.placement_std_m` = 0.001 m: Error in setting each bench distance

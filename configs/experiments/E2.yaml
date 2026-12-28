@@ -1,0 +1,36 @@
+# E2 Ablation: one error source at a time, all others off. Alignment is always on.
+id: E2
+overrides:
+  layers.noise: false
+  layers.fixed_pattern: false
+  layers.range_bias: false
+  layers.thermal: false
+  layers.dropouts: false
+  layers.outliers: false
+  layers.position_drift: false
+  layers.heading_drift: false
+  layers.jitter: false
+  layers.sync: false
+  layers.extrinsic: false
+  calibration.enabled: false
+cases:
+  range noise: {layers.noise: true}
+  fixed pattern: {layers.fixed_pattern: true}
+  offset and scale, uncalibrated: {layers.range_bias: true}
+  dropouts: {layers.dropouts: true}
+  outliers: {layers.outliers: true}
+  position drift: {layers.position_drift: true}
+  heading drift: {layers.heading_drift: true}
+  pose jitter: {layers.jitter: true}
+  extrinsic: {layers.extrinsic: true}
+blocks:
+  - seeds: 1          # no randomness between walks
+    cases:
+      mixed zones, first peak: {}
+      mixed zones, mean: {sensor.range_rule: mean}
+      thermal: {layers.thermal: true}
+      sync: {layers.sync: true}
+  - inherit: false    # everything on, to bound the effect of the unknown mixing rule
+    cases:
+      all errors, first peak: {}
+      all errors, mean: {sensor.range_rule: mean}

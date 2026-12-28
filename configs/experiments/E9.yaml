@@ -1,0 +1,8 @@
+# E9 Model mismatch: E8 plus errors that the pipeline's own models do not describe.
+id: E9
+cases:
+  random turning error: &a {layers.heading_turn_random: true}
+  finer trunk shape: &b {trunk.harmonic_orders: [3, 4, 5, 7, 9, 11], trunk.harmonic_max: 0.015}
+  zones misaligned: &c {layers.pointing: true}
+  pose jumps: &d {layers.pose_jumps: true}
+  all together: {<<: [*a, *b, *c, *d]}

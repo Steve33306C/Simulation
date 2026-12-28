@@ -5,8 +5,8 @@ from .calibration import Calibration, apply_calibration, calibrate
 from .device import DeviceOutput
 from .plot_gen import make_plot
 from .pose import estimate_pose
-from .raycache import clean_scan
-from .sensor import draw_device, measure
+from .raycache import cast_scan, clean_scan
+from .sensor import draw_device, measure, subray_directions
 from .trajectory import make_trajectory
 
 
@@ -31,7 +31,21 @@ def make_device_output(cfg, trees, traj, scan, *seed):
     return DeviceOutput(frames, rot, pos, traj.t.copy()), Truth(trees, traj, device, cal)
 
 
-def simulate(cfg, plot, seed):
-    """Simulate walk number ``seed`` through plot number ``plot``."""
+def scan_plot(cfg, plot, keep=False):
+    """Trees, walk and clean scan of a plot. ``keep`` stores the scan in the cache folder.
+
+    The scan is None when the pointing layer is on, because it then differs for every sensor.
+    """
     trees, traj = make_plot(cfg, plot), make_trajectory(cfg, plot)
-    return make_device_output(cfg, trees, traj, clean_scan(cfg, plot, trees, traj), plot, seed)
+    if cfg["layers.pointing"]:
+        return trees, traj, None
+    return trees, traj, clean_scan(cfg, plot, trees, traj) if keep else cast_scan(cfg, trees, traj)[0]
+
+
+def simulate(cfg, plot, seed, scanned=None):
+    """Simulate walk number ``seed`` through plot number ``plot``. ``scanned`` reuses ``scan_plot``."""
+    trees, traj, scan = scanned or scan_plot(cfg, plot, keep=True)
+    if scan is None:
+        device = draw_device(cfg, cfg.rng("device", plot, seed))
+        scan = cast_scan(cfg, trees, traj, directions=subray_directions(cfg, device))[0]
+    return make_device_output(cfg, trees, traj, scan, plot, seed)
